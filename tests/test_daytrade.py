@@ -1,0 +1,67 @@
+import numpy as np
+import pandas as pd
+
+from bot.daytrade import (CONFIG, DayTradeConfig, add_signals, backtest_symbol, bullish_engulfing,
+                          daily_equity, hammer, rsi, session_vwap)
+
+
+def _bars(rows, start="2026-12-14 09:30"):
+    idx = pd.date_range(start, periods=len(rows), freq="5min", tz="America/New_York")
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close", "volume"], index=idx, dtype=float)
+
+
+def test_engulfing_and_hammer_detection():
+    b = _bars([[10, 10.1, 9.8, 9.9, 100],     # red
+               [9.85, 10.3, 9.8, 10.2, 100],  # green, engulfs the red body
+               [10, 10.05, 9.5, 10.0, 100]])  # hammer: long lower wick, tiny body
+    assert bullish_engulfing(b).tolist() == [False, True, False]
+    assert hammer(b).iloc[2]
+
+
+def test_vwap_resets_each_day():
+    day1 = _bars([[10, 10, 10, 10, 100]] * 3)
+    day2 = _bars([[20, 20, 20, 20, 100]] * 3, start="2026-12-15 09:30")
+    v = session_vwap(pd.concat([day1, day2]))
+    assert v.iloc[2] == 10 and v.iloc[3] == 20
+
+
+def test_rsi_bounds():
+    up = pd.Series(np.arange(1, 40, dtype=float))
+    assert rsi(up).iloc[-1] == 100
+
+
+def _trend_day_with_engulfing(after):
+    rows = [[100 + i * 0.05, 100.1 + i * 0.05, 99.95 + i * 0.05, 100.05 + i * 0.05, 1000] for i in range(20)]
+    rows += [[101.2, 101.25, 100.9, 101.0, 1000],      # red candle at 11:10
+             [100.98, 101.5, 100.95, 101.4, 1000]]     # bullish engulfing
+    rows += after
+    return _bars(rows, start="2026-12-14 09:30")
+
+
+def test_trade_hits_target():
+    cfg = DayTradeConfig(rsi_min=0, rsi_max=100)
+    b = _trend_day_with_engulfing([[101.4, 101.5, 101.3, 101.45, 1000], [101.45, 103, 101.4, 102.8, 1000]])
+    trades = backtest_symbol(b, "X", cfg)
+    assert trades and trades[0].reason == "target" and trades[0].pnl_r == 2.0
+
+
+def test_trade_stopped_and_both_touched_counts_as_stop():
+    cfg = DayTradeConfig(rsi_min=0, rsi_max=100)
+    b = _trend_day_with_engulfing([[101.4, 105, 99, 101, 1000]])
+    trades = backtest_symbol(b, "X", cfg)
+    assert trades[0].reason == "stop" and trades[0].pnl_r == -1.0
+
+
+def test_flat_by_close_and_equity():
+    cfg = DayTradeConfig(rsi_min=0, rsi_max=100)
+    b = _trend_day_with_engulfing([[101.4, 101.45, 101.35, 101.42, 1000]] * 3)
+    trades = backtest_symbol(b, "X", cfg)
+    assert trades[0].reason == "close"
+    eq = daily_equity(trades, cfg)
+    assert len(eq) == 1
+
+
+def test_no_entries_in_first_15_minutes():
+    b = _bars([[10, 10.1, 9.8, 9.9, 100], [9.85, 10.3, 9.8, 10.2, 100]])
+    assert not add_signals(b).signal.any()
+    assert CONFIG.max_position * len(CONFIG.symbols) <= 1.0  # never more than 100% at once
