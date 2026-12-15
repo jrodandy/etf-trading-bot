@@ -77,7 +77,9 @@ def fetch_closes(api_key: str, secret_key: str) -> pd.DataFrame:
     df = client.get_stock_bars(request).df.reset_index()
     df["date"] = pd.to_datetime(df["timestamp"]).dt.tz_convert("America/New_York").dt.date
     closes = df.pivot_table(index="date", columns="symbol", values="close").sort_index()
-    return closes.reindex(columns=config.SYMBOLS)
+    # The free feed occasionally skips a day for one ETF; carry the last price
+    # forward so a single gap doesn't blank out the 200-day average.
+    return closes.reindex(columns=config.SYMBOLS).ffill()
 
 
 def summary(lines: list[str]) -> None:
@@ -129,12 +131,17 @@ def main() -> int:
         f"## Bot run ({'DRY RUN, no orders placed' if dry_run else 'paper account'})",
         f"Account value: ${equity:,.2f}. Prices up to {closes.index[-1]}.",
         "",
-        "| ETF | Trend | Target | Holding now |",
-        "|---|---|---|---|",
+        f"Days of price history: {len(closes)}.",
+        "",
+        f"| ETF | Last close | {config.SMA_WINDOW}-day average | Trend | Target | Holding now |",
+        "|---|---|---|---|---|---|",
     ]
+    sma = closes.rolling(config.SMA_WINDOW, min_periods=config.SMA_WINDOW).mean().iloc[-1]
+    last = closes.iloc[-1]
     for sym in config.SYMBOLS:
         w = targets.get(sym, 0.0)
-        lines.append(f"| {sym} | {'up' if w > 0 else 'down'} | {w * 100:.1f}% | ${holdings.get(sym, 0.0):,.2f} |")
+        lines.append(f"| {sym} | {last[sym]:,.2f} | {sma[sym]:,.2f} | {'up' if w > 0 else 'down'} | "
+                     f"{w * 100:.1f}% | ${holdings.get(sym, 0.0):,.2f} |")
     lines.append("")
     if not orders:
         lines.append("No trades needed today.")

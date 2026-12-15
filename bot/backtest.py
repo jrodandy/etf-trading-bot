@@ -162,6 +162,11 @@ def main() -> int:
     bench = bench / bench.iloc[0]
 
     report = build_report(bot, bench, config.BENCHMARK)
+    sma = closes[config.SYMBOLS].ffill().rolling(config.SMA_WINDOW).mean().iloc[-1]
+    last = closes[config.SYMBOLS].ffill().iloc[-1]
+    report += f"\n\n## Signal as of {closes.index[-1].date()}\n\n| ETF | Close | {config.SMA_WINDOW}-day average | Trend |\n|---|---|---|---|\n"
+    report += "\n".join(f"| {s} | {last[s]:,.2f} | {sma[s]:,.2f} | {'up' if last[s] > sma[s] else 'down'} |"
+                        for s in config.SYMBOLS)
     print(report)
 
     OUTPUT_DIR.mkdir(exist_ok=True)
