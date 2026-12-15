@@ -1,4 +1,4 @@
-name: Daily paper trade
+name: Daily paper trade (ETFs)
 
 on:
   schedule:
@@ -13,7 +13,7 @@ on:
         default: true
 
 concurrency:
-  group: trade
+  group: trade-etf
   cancel-in-progress: false
 
 jobs:
@@ -26,9 +26,9 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Run the bot (Alpaca paper account)
+      - name: Run the ETF bot (Alpaca paper account)
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
-        run: python -m bot.trader
+        run: python -m bot.trader etf

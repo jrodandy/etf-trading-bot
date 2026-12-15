@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  backtest:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,11 +17,26 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Run tests
         run: python -m pytest -q
+
+  backtest:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bot: [etf, crypto]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
       - name: Run backtest
         run: |
-          python -m bot.backtest
-          cat output/backtest_report.md >> "$GITHUB_STEP_SUMMARY"
+          python -m bot.backtest ${{ matrix.bot }}
+          cat output/backtest_report_${{ matrix.bot }}.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: backtest-output
+          name: backtest-${{ matrix.bot }}
           path: output/

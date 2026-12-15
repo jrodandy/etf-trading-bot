@@ -1,15 +1,19 @@
-"""The live bot: runs once a day against an Alpaca PAPER account.
+"""The live bots: each runs once a day against an Alpaca PAPER account.
 
-Run it with:  python -m bot.trader
+Run with:  python -m bot.trader etf      (or: crypto)
 
-What it does each run:
-1. Checks the market is open (otherwise it does nothing).
-2. Downloads recent daily prices for the ETFs from Alpaca.
+What a run does:
+1. ETF bot only: checks the stock market is open (otherwise does nothing).
+   Crypto trades around the clock, so the crypto bot runs every day.
+2. Downloads recent daily prices from Alpaca.
 3. Applies the trend rule from strategy.py, using only fully completed days.
-4. Compares the target with what the account holds and places market orders
-   for the differences: sells first, then buys.
+4. Compares the target with what it holds and places market orders for the
+   differences: sells first, then buys.
 
-It needs two environment variables (set as GitHub secrets for the cloud run):
+Each bot only looks at and trades its own symbols and only uses its own
+slice of the account (see `budget` in config.py), so the two never interfere.
+
+Needs two environment variables (set as GitHub secrets for the cloud runs):
     ALPACA_API_KEY, ALPACA_SECRET_KEY   (keys from the PAPER trading dashboard)
 
 Set DRY_RUN=1 to print the planned orders without placing them.
@@ -26,21 +30,27 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from bot import config
+from bot.config import SLEEVES, Sleeve
 from bot.strategy import target_weights
 
 PAPER = True  # Do not change without a deliberate decision to trade real money.
 
 
+def position_key(symbol: str) -> str:
+    """Alpaca lists crypto positions without the slash (BTC/USD -> BTCUSD)."""
+    return symbol.replace("/", "")
+
+
 def plan_orders(targets: dict[str, float],
                 holdings: dict[str, float],
                 equity: float,
-                threshold: float = config.REBALANCE_THRESHOLD) -> list[dict]:
-    """Work out which trades bring the account to its target weights.
+                threshold: float) -> list[dict]:
+    """Work out which trades bring the bot to its target weights.
 
-    `holdings` maps symbol -> current market value in dollars. Returns a list
-    of {"symbol", "side", "amount"} with sells listed before buys. A position
-    whose target is zero is always closed fully ("amount" = "all").
+    `targets` are fractions of the whole account; `holdings` maps symbol ->
+    current market value in dollars (only this bot's symbols). Returns a list
+    of {"symbol", "side", "amount"} with sells before buys. A position whose
+    target is zero is always closed fully ("amount" = "all").
     """
     orders: list[dict] = []
     if equity <= 0:
@@ -58,28 +68,40 @@ def plan_orders(targets: dict[str, float],
     return sorted(orders, key=lambda o: o["side"] != "sell")
 
 
-def fetch_closes(api_key: str, secret_key: str) -> pd.DataFrame:
-    """Daily closes (split/dividend adjusted) for the configured ETFs."""
-    from alpaca.data.enums import Adjustment, DataFeed
-    from alpaca.data.historical import StockHistoricalDataClient
-    from alpaca.data.requests import StockBarsRequest
+def completed_days(bars: pd.DataFrame, now: datetime) -> pd.DataFrame:
+    """Keep only daily bars whose day has fully finished."""
+    ts = pd.to_datetime(bars["timestamp"], utc=True)
+    return bars[ts + pd.Timedelta(days=1) <= pd.Timestamp(now)]
+
+
+def fetch_closes(sleeve: Sleeve, api_key: str, secret_key: str) -> pd.DataFrame:
+    """Daily closes for the bot's symbols, one column per symbol."""
     from alpaca.data.timeframe import TimeFrame
 
-    client = StockHistoricalDataClient(api_key, secret_key)
-    start = datetime.now(timezone.utc) - timedelta(days=int(config.SMA_WINDOW * 1.6) + 30)
-    request = StockBarsRequest(
-        symbol_or_symbols=config.SYMBOLS,
-        timeframe=TimeFrame.Day,
-        start=start,
-        adjustment=Adjustment.ALL,
-        feed=DataFeed.IEX,  # free data feed
-    )
-    df = client.get_stock_bars(request).df.reset_index()
-    df["date"] = pd.to_datetime(df["timestamp"]).dt.tz_convert("America/New_York").dt.date
-    closes = df.pivot_table(index="date", columns="symbol", values="close").sort_index()
-    # The free feed occasionally skips a day for one ETF; carry the last price
-    # forward so a single gap doesn't blank out the 200-day average.
-    return closes.reindex(columns=config.SYMBOLS).ffill()
+    days_back = int(sleeve.sma_window * (1.0 if sleeve.crypto else 1.6)) + 40
+    start = datetime.now(timezone.utc) - timedelta(days=days_back)
+    if sleeve.crypto:
+        from alpaca.data.historical import CryptoHistoricalDataClient
+        from alpaca.data.requests import CryptoBarsRequest
+
+        client = CryptoHistoricalDataClient(api_key, secret_key)
+        bars = client.get_crypto_bars(CryptoBarsRequest(
+            symbol_or_symbols=sleeve.symbols, timeframe=TimeFrame.Day, start=start)).df
+    else:
+        from alpaca.data.enums import Adjustment, DataFeed
+        from alpaca.data.historical import StockHistoricalDataClient
+        from alpaca.data.requests import StockBarsRequest
+
+        client = StockHistoricalDataClient(api_key, secret_key)
+        bars = client.get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=sleeve.symbols, timeframe=TimeFrame.Day, start=start,
+            adjustment=Adjustment.ALL, feed=DataFeed.IEX)).df  # IEX = free data feed
+
+    bars = completed_days(bars.reset_index(), datetime.now(timezone.utc))
+    closes = bars.pivot_table(index="timestamp", columns="symbol", values="close").sort_index()
+    # The free feed occasionally skips a day for one symbol; carry the last price
+    # forward so a single gap doesn't blank out the moving average.
+    return closes.reindex(columns=sleeve.symbols).ffill()
 
 
 def summary(lines: list[str]) -> None:
@@ -92,60 +114,72 @@ def summary(lines: list[str]) -> None:
             f.write(text + "\n")
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     from alpaca.trading.client import TradingClient
     from alpaca.trading.enums import OrderSide, TimeInForce
     from alpaca.trading.requests import MarketOrderRequest
 
+    name = argv[0] if argv else "etf"
+    if name not in SLEEVES:
+        print(f"Unknown bot '{name}'. Choose one of: {', '.join(SLEEVES)}")
+        return 2
+    sleeve = SLEEVES[name]
+    title = f"## {sleeve.name.upper()} bot run"
+
     api_key = os.environ.get("ALPACA_API_KEY")
     secret_key = os.environ.get("ALPACA_SECRET_KEY")
     if not api_key or not secret_key:
-        summary(["## Bot run", "Alpaca keys are not set up yet (ALPACA_API_KEY / ALPACA_SECRET_KEY), "
+        summary([title, "Alpaca keys are not set up yet (ALPACA_API_KEY / ALPACA_SECRET_KEY), "
                  "so nothing was done. Add them as repository secrets to switch the bot on."])
         return 0
     dry_run = os.environ.get("DRY_RUN", "").lower() in ("1", "true", "yes")
 
     trading = TradingClient(api_key, secret_key, paper=PAPER)
-    if not trading.get_clock().is_open and not dry_run:
-        summary(["## Bot run", "Market is closed today, so nothing was done."])
+    if not sleeve.crypto and not trading.get_clock().is_open and not dry_run:
+        summary([title, "Stock market is closed today, so nothing was done."])
         return 0
 
     account = trading.get_account()
     if account.trading_blocked or account.account_blocked:
-        summary(["## Bot run", "The Alpaca account is blocked from trading. Nothing was done."])
+        summary([title, "The Alpaca account is blocked from trading. Nothing was done."])
         return 1
     equity = float(account.equity)
 
-    closes = fetch_closes(api_key, secret_key)
-    ny_today = pd.Timestamp.now(tz="America/New_York").date()
-    closes = closes[closes.index < ny_today]  # completed days only, like the backtest
-    if len(closes) < config.SMA_WINDOW:
-        summary(["## Bot run", f"Only {len(closes)} days of prices; need {config.SMA_WINDOW}. Nothing was done."])
+    closes = fetch_closes(sleeve, api_key, secret_key)
+    if len(closes) < sleeve.sma_window:
+        summary([title, f"Only {len(closes)} days of prices; need {sleeve.sma_window}. Nothing was done."])
         return 1
 
-    targets = target_weights(closes)
-    holdings = {p.symbol: float(p.market_value) for p in trading.get_all_positions()}
-    orders = plan_orders(targets, holdings, equity)
+    targets = target_weights(closes, sleeve.sma_window, sleeve.budget)
+    mine = {position_key(s): s for s in sleeve.symbols}
+    holdings = {mine[p.symbol]: float(p.market_value)
+                for p in trading.get_all_positions() if p.symbol in mine}
+    orders = plan_orders(targets, holdings, equity, sleeve.rebalance_threshold)
 
     lines = [
-        f"## Bot run ({'DRY RUN, no orders placed' if dry_run else 'paper account'})",
-        f"Account value: ${equity:,.2f}. Prices up to {closes.index[-1]}.",
+        f"{title} ({'DRY RUN, no orders placed' if dry_run else 'paper account'})",
+        f"Account value: ${equity:,.2f}. This bot's slice: {sleeve.budget * 100:.0f}% "
+        f"(${equity * sleeve.budget:,.2f}). Prices up to {closes.index[-1].date()} "
+        f"({len(closes)} days of history).",
+    ]
+    if sleeve.crypto:
+        lines.append(f"Crypto trading status on the account: {getattr(account, 'crypto_status', 'unknown')}.")
+    lines += [
         "",
-        f"Days of price history: {len(closes)}.",
-        "",
-        f"| ETF | Last close | {config.SMA_WINDOW}-day average | Trend | Target | Holding now |",
+        f"| Symbol | Last close | {sleeve.sma_window}-day average | Trend | Target | Holding now |",
         "|---|---|---|---|---|---|",
     ]
-    sma = closes.rolling(config.SMA_WINDOW, min_periods=config.SMA_WINDOW).mean().iloc[-1]
+    sma = closes.rolling(sleeve.sma_window, min_periods=sleeve.sma_window).mean().iloc[-1]
     last = closes.iloc[-1]
-    for sym in config.SYMBOLS:
+    for sym in sleeve.symbols:
         w = targets.get(sym, 0.0)
         lines.append(f"| {sym} | {last[sym]:,.2f} | {sma[sym]:,.2f} | {'up' if w > 0 else 'down'} | "
-                     f"{w * 100:.1f}% | ${holdings.get(sym, 0.0):,.2f} |")
+                     f"{w * 100:.1f}% of account | ${holdings.get(sym, 0.0):,.2f} |")
     lines.append("")
     if not orders:
         lines.append("No trades needed today.")
 
+    tif = TimeInForce.GTC if sleeve.crypto else TimeInForce.DAY
     for o in orders:
         desc = f"{o['side'].upper()} {o['symbol']} " + ("(whole position)" if o["amount"] == "all" else f"${o['amount']:,.2f}")
         if dry_run:
@@ -153,13 +187,13 @@ def main() -> int:
             continue
         try:
             if o["amount"] == "all":
-                trading.close_position(o["symbol"])
+                trading.close_position(position_key(o["symbol"]))
             else:
                 trading.submit_order(MarketOrderRequest(
                     symbol=o["symbol"],
                     notional=o["amount"],
                     side=OrderSide.BUY if o["side"] == "buy" else OrderSide.SELL,
-                    time_in_force=TimeInForce.DAY,
+                    time_in_force=tif,
                 ))
             lines.append(f"- Placed: {desc}")
         except Exception as exc:  # keep going so one bad order doesn't stop the rest
@@ -170,4 +204,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

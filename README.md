@@ -1,14 +1,21 @@
-# ETF trading bot (paper trading)
+# Trading bots (paper trading)
 
-A small bot that trades US ETFs in an **Alpaca paper account** (fake money).
-It runs by itself every weekday on GitHub's servers. No computer of yours
-needs to be on.
+Two small bots that share one **Alpaca paper account** (fake money):
+
+| Bot | Trades | Share of the account | Runs |
+|---|---|---|---|
+| ETF bot | Six US ETFs | 70% | Weekdays |
+| Crypto bot | Bitcoin and Ethereum | 30% | Every day |
+
+Each bot only touches its own symbols and its own share of the money, so
+they never interfere. Both run by themselves on GitHub's servers. No
+computer of yours needs to be on.
 
 > **This is not financial advice.** The bot is a learning project. Past
 > backtest results don't predict future results, and it is wired to paper
 > trading only. Using real money would need a deliberate code change.
 
-## The rule it follows
+## The ETF bot's rule
 
 Every weekday, for each of six ETFs:
 
@@ -22,7 +29,7 @@ Every weekday, for each of six ETFs:
 | GLD | Gold |
 
 * If the ETF's price is **above its 200-day average**, it's in an uptrend
-  and gets 1/6 of the account.
+  and gets 1/6 of the ETF bot's money.
 * If not, that 1/6 sits in **cash**.
 * Small differences (under 2% of the account) are ignored to avoid
   pointless trades.
@@ -30,12 +37,23 @@ Every weekday, for each of six ETFs:
 The idea is to ride long trends and step aside during long slides (like
 2008 or 2022). The cost is that it can lag in choppy markets.
 
+## The crypto bot's rule
+
+Same idea, tuned for crypto: every day, Bitcoin and Ethereum each get half
+of the crypto bot's money **if their price is above its 50-day average**.
+Otherwise that half sits in cash. Crypto trends turn faster than stock
+trends, so it uses a shorter average.
+
+Crypto is far more volatile than ETFs. Even with the trend rule, drops of
+30% or more in the crypto bot's share are normal.
+
 ## How it runs
 
 | Workflow | When | What it does |
 |---|---|---|
-| **Tests and backtest** | Every code change, or by hand | Checks the code, replays the rule on prices since 2007, and posts a report on the run page |
-| **Daily paper trade** | Weekdays, 10:30 a.m. Toronto time (11:30 in summer) | Reads prices from Alpaca, works out the targets, and places the paper orders |
+| **Tests and backtest** | Every code change, or by hand | Checks the code, replays both rules on historical prices, and posts a report on the run page |
+| **Daily paper trade (ETFs)** | Weekdays, 10:30 a.m. Toronto time (11:30 in summer) | Reads prices from Alpaca, works out the targets, and places the paper orders |
+| **Daily paper trade (crypto)** | Every day, same time | Same, for Bitcoin and Ethereum |
 
 To see results, open the repo's **Actions** tab and click a run. The
 summary shows the trend of each ETF, the targets and any orders placed.
@@ -48,7 +66,7 @@ summary shows the trend of each ETF, the targets and any orders placed.
 3. In this GitHub repo, go to **Settings → Secrets and variables → Actions →
    New repository secret** and add two secrets:
    `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`.
-4. Go to **Actions → Daily paper trade → Run workflow**. Leave "dry run"
+4. Go to **Actions → Daily paper trade (ETFs or crypto) → Run workflow**. Leave "dry run"
    ticked to see what it would do without trading.
 
 Until the keys are added, the daily run just notes that it isn't set up.
@@ -58,12 +76,13 @@ days. If that happens, the Actions tab shows a button to turn it back on.
 
 ## Changing the settings
 
-Everything adjustable (ETF list, average length, threshold, trading costs)
-is in [`bot/config.py`](bot/config.py).
+Everything adjustable (symbols, average length, each bot's share of the
+account, threshold, trading costs) is in [`bot/config.py`](bot/config.py).
 
 ## Files
 
+* `bot/config.py` – all settings for both bots
 * `bot/strategy.py` – the trend rule
-* `bot/backtest.py` – the historical replay (`python -m bot.backtest`)
-* `bot/trader.py` – the live paper trader (`python -m bot.trader`)
+* `bot/backtest.py` – the historical replay (`python -m bot.backtest etf` or `crypto`)
+* `bot/trader.py` – the live paper trader (`python -m bot.trader etf` or `crypto`)
 * `tests/` – automatic checks

@@ -1,39 +1,65 @@
-"""All the knobs for the bot live here.
+"""All the knobs for the bots live here.
 
-Change these values to change how the bot behaves. Every other file reads
-from this one, so the backtest and the live paper trader always use the
-same settings.
+There are two bots ("sleeves") sharing one Alpaca paper account. Each one
+gets its own slice of the account (BUDGET) and only ever looks at and trades
+its own symbols, so they never step on each other.
+
+Change these values to change how the bots behave. The backtest and the live
+paper trader read from here, so they always use the same settings.
 """
 
-# The ETFs the bot is allowed to hold. A mix of US stocks, international
-# stocks, bonds and gold, so that something is usually trending up.
-SYMBOLS = [
-    "SPY",  # S&P 500 (large US companies)
-    "QQQ",  # Nasdaq-100 (large US tech-heavy companies)
-    "IWM",  # Russell 2000 (small US companies)
-    "EFA",  # Developed markets outside North America
-    "TLT",  # Long-term US Treasury bonds
-    "GLD",  # Gold
-]
+from __future__ import annotations
 
-# Trend rule: an ETF is "in an uptrend" when its latest close is above its
-# average close over this many trading days (200 is roughly 10 months).
-SMA_WINDOW = 200
+from dataclasses import dataclass
 
-# Fraction of the account the bot may invest. 1.0 = 100%. Anything not
-# invested in an uptrending ETF stays in cash.
-MAX_INVESTED = 1.0
 
-# Only trade an ETF when its weight is off target by more than this much
-# of the account. Stops the bot from making tiny, pointless trades.
-REBALANCE_THRESHOLD = 0.02
+@dataclass(frozen=True)
+class Sleeve:
+    name: str
+    symbols: list[str]            # symbols as Alpaca names them
+    yahoo_symbols: dict[str, str]  # same symbols as Yahoo Finance names them (for the backtest)
+    sma_window: int               # trend rule: above this many days' average = uptrend
+    budget: float                 # fraction of the account this bot may use
+    rebalance_threshold: float    # ignore gaps smaller than this fraction of the whole account
+    trading_cost_bps: float       # assumed cost per trade in the backtest (basis points)
+    benchmark: str                # compared against simply buying and holding this
+    backtest_start: str
+    days_per_year: int            # 252 for stock markets, 365 for crypto (trades every day)
+    crypto: bool = False
 
-# Assumed cost of each trade in the backtest (spread + slippage), in basis
-# points of the amount traded. 5 bps = 0.05%.
-TRADING_COST_BPS = 5.0
 
-# Benchmark the backtest is compared against (simply buying and holding).
-BENCHMARK = "SPY"
+ETF = Sleeve(
+    name="etf",
+    symbols=[
+        "SPY",  # S&P 500 (large US companies)
+        "QQQ",  # Nasdaq-100 (large US tech-heavy companies)
+        "IWM",  # Russell 2000 (small US companies)
+        "EFA",  # Developed markets outside North America
+        "TLT",  # Long-term US Treasury bonds
+        "GLD",  # Gold
+    ],
+    yahoo_symbols={s: s for s in ["SPY", "QQQ", "IWM", "EFA", "TLT", "GLD"]},
+    sma_window=200,          # roughly 10 months of trading days
+    budget=0.70,             # 70% of the account
+    rebalance_threshold=0.02,
+    trading_cost_bps=5.0,
+    benchmark="SPY",
+    backtest_start="2007-01-01",
+    days_per_year=252,
+)
 
-# How far back the backtest starts.
-BACKTEST_START = "2007-01-01"
+CRYPTO = Sleeve(
+    name="crypto",
+    symbols=["BTC/USD", "ETH/USD"],
+    yahoo_symbols={"BTC/USD": "BTC-USD", "ETH/USD": "ETH-USD"},
+    sma_window=50,           # crypto trends turn faster, so a shorter average (50 days)
+    budget=0.30,             # 30% of the account
+    rebalance_threshold=0.03,
+    trading_cost_bps=25.0,   # crypto trading fees and spreads are higher than for ETFs
+    benchmark="BTC/USD",
+    backtest_start="2017-11-09",  # first day Yahoo has Ethereum prices
+    days_per_year=365,
+    crypto=True,
+)
+
+SLEEVES = {"etf": ETF, "crypto": CRYPTO}

@@ -1,18 +1,16 @@
 """The trading rule, in one place.
 
-Rule: look at each ETF's latest close. If it is above its 200-day moving
-average, it is in an uptrend and gets an equal share of the money. If not,
-its share stays in cash. That's it.
+Rule: look at each symbol's latest close. If it is above its moving average
+(200 days for ETFs, 50 for crypto), it is in an uptrend and gets an equal
+share of the bot's money. If not, its share stays in cash. That's it.
 """
 
 from __future__ import annotations
 
 import pandas as pd
 
-from bot import config
 
-
-def uptrend_flags(closes: pd.DataFrame, window: int = config.SMA_WINDOW) -> pd.DataFrame:
+def uptrend_flags(closes: pd.DataFrame, window: int) -> pd.DataFrame:
     """For every day and ETF, True if the close is above its moving average.
 
     `closes` has one column per ETF and one row per trading day. Days without
@@ -22,7 +20,7 @@ def uptrend_flags(closes: pd.DataFrame, window: int = config.SMA_WINDOW) -> pd.D
     return (closes > sma) & sma.notna()
 
 
-def weights_from_flags(flags: pd.DataFrame, max_invested: float = config.MAX_INVESTED) -> pd.DataFrame:
+def weights_from_flags(flags: pd.DataFrame, max_invested: float) -> pd.DataFrame:
     """Turn uptrend flags into target portfolio weights.
 
     Each ETF gets max_invested / N of the account, where N is the total
@@ -36,9 +34,7 @@ def weights_from_flags(flags: pd.DataFrame, max_invested: float = config.MAX_INV
     return flags.astype(float) * (max_invested / n)
 
 
-def target_weights(closes: pd.DataFrame,
-                   window: int = config.SMA_WINDOW,
-                   max_invested: float = config.MAX_INVESTED) -> dict[str, float]:
+def target_weights(closes: pd.DataFrame, window: int, max_invested: float) -> dict[str, float]:
     """Target weights for today, based on the latest row of `closes`."""
     flags = uptrend_flags(closes, window)
     weights = weights_from_flags(flags, max_invested)

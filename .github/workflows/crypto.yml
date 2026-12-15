@@ -1,0 +1,33 @@
+name: Daily paper trade (crypto)
+
+on:
+  schedule:
+    # Every day (crypto trades 7 days a week) at 15:30 UTC = 10:30 a.m. Toronto time in winter.
+    - cron: "30 15 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show planned orders, don't place them"
+        type: boolean
+        default: true
+
+concurrency:
+  group: trade-crypto
+  cancel-in-progress: false
+
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run the crypto bot (Alpaca paper account)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+        run: python -m bot.trader crypto

@@ -3,7 +3,10 @@ import pandas as pd
 
 from bot.backtest import simulate, stats
 from bot.strategy import target_weights, uptrend_flags
-from bot.trader import plan_orders
+from datetime import datetime, timezone
+
+from bot.config import CRYPTO, ETF
+from bot.trader import completed_days, plan_orders, position_key
 
 
 def _closes(**series):
@@ -54,3 +57,26 @@ def test_plan_orders_sells_first_and_skips_small_gaps():
     assert orders[0] == {"symbol": "C", "side": "sell", "amount": "all"}
     assert {"symbol": "B", "side": "buy", "amount": 5_000.0} in orders
     assert not any(o["symbol"] == "A" for o in orders)  # 0.5% off target: no trade
+
+
+def test_budgets_split_the_account():
+    assert abs(ETF.budget + CRYPTO.budget - 1.0) < 1e-9
+    assert not set(ETF.symbols) & set(CRYPTO.symbols)
+
+
+def test_crypto_target_uses_its_budget():
+    closes = _closes(**{"BTC/USD": np.linspace(100, 200, 60), "ETH/USD": np.linspace(200, 100, 60)})
+    w = target_weights(closes, window=CRYPTO.sma_window, max_invested=CRYPTO.budget)
+    assert w == {"BTC/USD": CRYPTO.budget / 2, "ETH/USD": 0.0}
+
+
+def test_position_key_matches_alpaca_crypto_symbols():
+    assert position_key("BTC/USD") == "BTCUSD"
+    assert position_key("SPY") == "SPY"
+
+
+def test_completed_days_drops_todays_unfinished_bar():
+    bars = pd.DataFrame({"timestamp": pd.to_datetime(
+        ["2026-12-13T00:00Z", "2026-12-14T00:00Z", "2026-12-15T00:00Z"]), "close": [1, 2, 3]})
+    kept = completed_days(bars, datetime(2026, 12, 15, 15, 30, tzinfo=timezone.utc))
+    assert kept["close"].tolist() == [1, 2]
