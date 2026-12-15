@@ -115,6 +115,11 @@ def build(trading, api_key: str, secret_key: str, now: datetime) -> str:
             held_total += value
             trend = "up" if pd.notna(sma[sym]) and last[sym] > sma[sym] else "down"
             gap = (last[sym] / sma[sym] - 1) if pd.notna(sma[sym]) and sma[sym] else float("nan")
+            if pd.isna(sma[sym]):
+                days = int(closes[sym].notna().sum())
+                rows.append(f"| {sym} | {last[sym]:,.2f} | {days} of {sleeve.sma_window} days so far | – | "
+                            f"⏳ waiting | {money(value)} | {money(pl) if p else '–'} |")
+                continue
             rows.append(f"| {sym} | {last[sym]:,.2f} | {sma[sym]:,.2f} | {pct(gap)} | "
                         f"{'🟢 up' if trend == 'up' else '🔴 down'} | {money(value)} | {money(pl) if p else '–'} |")
         budget = equity * sleeve.budget

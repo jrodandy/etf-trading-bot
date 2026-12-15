@@ -1,9 +1,9 @@
 """The live bots: each runs once a day against an Alpaca PAPER account.
 
-Run with:  python -m bot.trader etf      (or: crypto)
+Run with:  python -m bot.trader etf      (or: crypto, stocks)
 
 What a run does:
-1. ETF bot only: checks the stock market is open (otherwise does nothing).
+1. ETF and stocks bots: check the stock market is open (otherwise does nothing).
    Crypto trades around the clock, so the crypto bot runs every day.
 2. Downloads recent daily prices from Alpaca.
 3. Applies the trend rule from strategy.py, using only fully completed days.
@@ -173,6 +173,10 @@ def main(argv: list[str]) -> int:
     last = closes.iloc[-1]
     for sym in sleeve.symbols:
         w = targets.get(sym, 0.0)
+        if pd.isna(sma[sym]):
+            lines.append(f"| {sym} | {last[sym]:,.2f} | not enough history yet | waiting | 0.0% of account | "
+                         f"${holdings.get(sym, 0.0):,.2f} |")
+            continue
         lines.append(f"| {sym} | {last[sym]:,.2f} | {sma[sym]:,.2f} | {'up' if w > 0 else 'down'} | "
                      f"{w * 100:.1f}% of account | ${holdings.get(sym, 0.0):,.2f} |")
     lines.append("")
@@ -189,12 +193,23 @@ def main(argv: list[str]) -> int:
             if o["amount"] == "all":
                 trading.close_position(position_key(o["symbol"]))
             else:
-                trading.submit_order(MarketOrderRequest(
-                    symbol=o["symbol"],
-                    notional=o["amount"],
-                    side=OrderSide.BUY if o["side"] == "buy" else OrderSide.SELL,
-                    time_in_force=tif,
-                ))
+                side = OrderSide.BUY if o["side"] == "buy" else OrderSide.SELL
+                asset = trading.get_asset(position_key(o["symbol"]))
+                if not asset.tradable:
+                    raise RuntimeError("Alpaca says this symbol is not tradable")
+                if asset.fractionable or sleeve.crypto:
+                    order = MarketOrderRequest(symbol=o["symbol"], notional=o["amount"],
+                                               side=side, time_in_force=tif)
+                else:
+                    # Some newly listed stocks can't be bought in fractions yet,
+                    # so buy whole shares only.
+                    shares = int(o["amount"] // float(last[o["symbol"]]))
+                    if shares < 1:
+                        lines.append(f"- Skipped: {desc} (less than one whole share)")
+                        continue
+                    order = MarketOrderRequest(symbol=o["symbol"], qty=shares, side=side, time_in_force=tif)
+                    desc += f" ({shares} whole shares)"
+                trading.submit_order(order)
             lines.append(f"- Placed: {desc}")
         except Exception as exc:  # keep going so one bad order doesn't stop the rest
             lines.append(f"- FAILED: {desc} ({exc})")

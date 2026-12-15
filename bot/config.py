@@ -37,10 +37,11 @@ ETF = Sleeve(
         "EFA",  # Developed markets outside North America
         "TLT",  # Long-term US Treasury bonds
         "GLD",  # Gold
+        "VT",   # Whole world stock market (closest US-listed match to XEQT)
     ],
-    yahoo_symbols={s: s for s in ["SPY", "QQQ", "IWM", "EFA", "TLT", "GLD"]},
+    yahoo_symbols={s: s for s in ["SPY", "QQQ", "IWM", "EFA", "TLT", "GLD", "VT"]},
     sma_window=200,          # roughly 10 months of trading days
-    budget=0.70,             # 70% of the account
+    budget=0.60,             # 60% of the account
     rebalance_threshold=0.02,
     trading_cost_bps=5.0,
     benchmark="SPY",
@@ -53,7 +54,7 @@ CRYPTO = Sleeve(
     symbols=["BTC/USD", "ETH/USD"],
     yahoo_symbols={"BTC/USD": "BTC-USD", "ETH/USD": "ETH-USD"},
     sma_window=50,           # crypto trends turn faster, so a shorter average (50 days)
-    budget=0.30,             # 30% of the account
+    budget=0.25,             # 25% of the account
     rebalance_threshold=0.03,
     trading_cost_bps=25.0,   # crypto trading fees and spreads are higher than for ETFs
     benchmark="BTC/USD",
@@ -62,4 +63,21 @@ CRYPTO = Sleeve(
     crypto=True,
 )
 
-SLEEVES = {"etf": ETF, "crypto": CRYPTO}
+STOCKS = Sleeve(
+    name="stocks",
+    symbols=[
+        "ANT",   # Anthropic (Nasdaq, listed Nov 19, 2026)
+        "SPCX",  # SpaceX (Nasdaq, listed Jun 12, 2026)
+    ],
+    yahoo_symbols={"ANT": "ANT", "SPCX": "SPCX", "SPY": "SPY"},
+    sma_window=50,           # these companies are new to the market, so a 50-day average.
+                             # A stock is skipped until it has 50 days of trading history.
+    budget=0.15,             # 15% of the account: single companies are riskier than funds
+    rebalance_threshold=0.02,
+    trading_cost_bps=10.0,
+    benchmark="SPY",
+    backtest_start="2026-06-01",
+    days_per_year=252,
+)
+
+SLEEVES = {"etf": ETF, "crypto": CRYPTO, "stocks": STOCKS}

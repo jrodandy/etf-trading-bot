@@ -1,10 +1,10 @@
 """Replay a bot's rule on historical prices to see how it would have done.
 
-Run it with:  python -m bot.backtest etf      (or: crypto)
+Run it with:  python -m bot.backtest etf      (or: crypto, stocks)
 
 It downloads daily prices from Yahoo Finance, applies the same rule the live
 bot uses, and prints a short report comparing the bot to simply buying and
-holding its benchmark (SPY for ETFs, Bitcoin for crypto). It also writes the
+holding its benchmark (SPY for ETFs and stocks, Bitcoin for crypto). It also writes the
 report and an equity-curve CSV into the `output/` folder.
 
 The backtest treats the bot's own slice of the account as 100%, so the
@@ -166,9 +166,18 @@ def main(argv: list[str]) -> int:
     sleeve = SLEEVES[name]
     closes = download_closes(sleeve)
 
-    # Start once every symbol has prices.
-    first_full = max(closes[s].first_valid_index() for s in sleeve.symbols)
-    closes = closes.loc[first_full:].ffill()
+    # Start once every symbol has prices. If that leaves too little history
+    # (a very new stock), start when the first one has prices instead; newer
+    # ones simply stay out until they have enough history.
+    starts = [closes[s].first_valid_index() for s in sleeve.symbols]
+    if len(closes.loc[max(starts):]) > sleeve.sma_window + 20:
+        closes = closes.loc[max(starts):]
+    else:
+        closes = closes.loc[min(starts):]
+    closes = closes.ffill()
+    if len(closes) <= sleeve.sma_window + 1:
+        print(f"Not enough price history yet to backtest the {sleeve.name} bot.")
+        return 0
 
     # The bot's slice is treated as 100%, so the threshold is scaled up to match.
     bot = simulate(closes[sleeve.symbols], sleeve.sma_window, 1.0,
@@ -184,8 +193,10 @@ def main(argv: list[str]) -> int:
     last = closes[sleeve.symbols].iloc[-1]
     report += (f"\n\n## Signal as of {closes.index[-1].date()}\n\n"
                f"| Symbol | Close | {sleeve.sma_window}-day average | Trend |\n|---|---|---|---|\n")
-    report += "\n".join(f"| {s} | {last[s]:,.2f} | {sma[s]:,.2f} | {'up' if last[s] > sma[s] else 'down'} |"
-                        for s in sleeve.symbols)
+    report += "\n".join(
+        f"| {s} | {last[s]:,.2f} | {sma[s]:,.2f} | {'up' if last[s] > sma[s] else 'down'} |" if pd.notna(sma[s])
+        else f"| {s} | {last[s]:,.2f} | not enough history yet | out |"
+        for s in sleeve.symbols)
     print(report)
 
     OUTPUT_DIR.mkdir(exist_ok=True)

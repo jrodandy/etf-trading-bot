@@ -1,4 +1,5 @@
 name: Daily paper trade (ETFs)
+# Runs both the ETF bot and the stocks bot (same market hours).
 
 on:
   schedule:
@@ -32,3 +33,10 @@ jobs:
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
         run: python -m bot.trader etf
+      - name: Run the stocks bot (Alpaca paper account)
+        if: success() || failure()
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+        run: python -m bot.trader stocks

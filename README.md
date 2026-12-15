@@ -1,11 +1,12 @@
 # Trading bots (paper trading)
 
-Two small bots that share one **Alpaca paper account** (fake money):
+Three small bots that share one **Alpaca paper account** (fake money):
 
 | Bot | Trades | Share of the account | Runs |
 |---|---|---|---|
-| ETF bot | Six US ETFs | 70% | Weekdays |
-| Crypto bot | Bitcoin and Ethereum | 30% | Every day |
+| ETF bot | Seven US ETFs | 60% | Weekdays |
+| Crypto bot | Bitcoin and Ethereum | 25% | Every day |
+| Stocks bot | Anthropic (ANT) and SpaceX (SPCX) | 15% | Weekdays |
 
 Each bot only touches its own symbols and its own share of the money, so
 they never interfere. Both run by themselves on GitHub's servers. No
@@ -17,7 +18,7 @@ computer of yours needs to be on.
 
 ## The ETF bot's rule
 
-Every weekday, for each of six ETFs:
+Every weekday, for each of seven ETFs:
 
 | ETF | What it holds |
 |---|---|
@@ -27,9 +28,10 @@ Every weekday, for each of six ETFs:
 | EFA | Developed markets outside North America |
 | TLT | Long-term US government bonds |
 | GLD | Gold |
+| VT | The whole world stock market (closest US-listed match to Canada's XEQT, which Alpaca can't trade) |
 
 * If the ETF's price is **above its 200-day average**, it's in an uptrend
-  and gets 1/6 of the ETF bot's money.
+  and gets 1/7 of the ETF bot's money.
 * If not, that 1/6 sits in **cash**.
 * Small differences (under 2% of the account) are ignored to avoid
   pointless trades.
@@ -47,12 +49,20 @@ trends, so it uses a shorter average.
 Crypto is far more volatile than ETFs. Even with the trend rule, drops of
 30% or more in the crypto bot's share are normal.
 
+## The stocks bot's rule
+
+Anthropic and SpaceX each get half of the stocks bot's money when their
+price is above its **50-day average**. Both are newly listed, so a stock is
+skipped until it has 50 days of trading history (Anthropic listed on Nov
+19, 2026, so it qualifies around early February 2027). Single companies
+can move far more than funds, which is why this bot gets the smallest share.
+
 ## How it runs
 
 | Workflow | When | What it does |
 |---|---|---|
 | **Tests and backtest** | Every code change, or by hand | Checks the code, replays both rules on historical prices, and posts a report on the run page |
-| **Daily paper trade (ETFs)** | Weekdays, 10:30 a.m. Toronto time (11:30 in summer) | Reads prices from Alpaca, works out the targets, and places the paper orders |
+| **Daily paper trade (ETFs)** | Weekdays, 10:30 a.m. Toronto time (11:30 in summer) | Runs the ETF bot and the stocks bot: reads prices from Alpaca, works out the targets, and places the paper orders |
 | **Daily paper trade (crypto)** | Every day, same time | Same, for Bitcoin and Ethereum |
 | **Update dashboard** | Every 2 hours and after each bot run | Rebuilds the live dashboard page |
 

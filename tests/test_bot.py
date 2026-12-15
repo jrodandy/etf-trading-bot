@@ -5,7 +5,7 @@ from bot.backtest import simulate, stats
 from bot.strategy import target_weights, uptrend_flags
 from datetime import datetime, timezone
 
-from bot.config import CRYPTO, ETF
+from bot.config import CRYPTO, ETF, SLEEVES
 from bot.trader import completed_days, plan_orders, position_key
 
 
@@ -60,8 +60,9 @@ def test_plan_orders_sells_first_and_skips_small_gaps():
 
 
 def test_budgets_split_the_account():
-    assert abs(ETF.budget + CRYPTO.budget - 1.0) < 1e-9
-    assert not set(ETF.symbols) & set(CRYPTO.symbols)
+    assert abs(sum(s.budget for s in SLEEVES.values()) - 1.0) < 1e-9
+    all_symbols = [sym for s in SLEEVES.values() for sym in s.symbols]
+    assert len(all_symbols) == len(set(all_symbols))  # no symbol in two bots
 
 
 def test_crypto_target_uses_its_budget():
@@ -104,3 +105,9 @@ def test_dashboard_builds_without_network(monkeypatch):
     page = dash.build(trading, "k", "s", datetime(2026, 12, 16, 12, tzinfo=timezone.utc))
     assert "$101,000.00" in page and "xychart-beta" in page and "BTC/USD" in page
     assert all(s in page for sl in SLEEVES.values() for s in sl.symbols)
+
+
+def test_new_stock_without_enough_history_stays_out():
+    closes = _closes(OLD=np.linspace(100, 200, 60), NEW=np.r_[np.full(40, np.nan), np.linspace(50, 80, 20)])
+    w = target_weights(closes, window=50, max_invested=0.15)
+    assert w["NEW"] == 0.0 and abs(w["OLD"] - 0.075) < 1e-12
