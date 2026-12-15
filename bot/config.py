@@ -1,6 +1,7 @@
 """All the knobs for the bots live here.
 
-There are two bots ("sleeves") sharing one Alpaca paper account. Each one
+Several bots ("sleeves") share one Alpaca paper account. The day trader's
+settings are in daytrade.py; its 15% slice is part of the split below. Each one
 gets its own slice of the account (BUDGET) and only ever looks at and trades
 its own symbols, so they never step on each other.
 
@@ -41,7 +42,7 @@ ETF = Sleeve(
     ],
     yahoo_symbols={s: s for s in ["SPY", "QQQ", "IWM", "EFA", "TLT", "GLD", "VT"]},
     sma_window=200,          # roughly 10 months of trading days
-    budget=0.60,             # 60% of the account
+    budget=0.50,             # 50% of the account
     rebalance_threshold=0.02,
     trading_cost_bps=5.0,
     benchmark="SPY",
@@ -54,7 +55,7 @@ CRYPTO = Sleeve(
     symbols=["BTC/USD", "ETH/USD"],
     yahoo_symbols={"BTC/USD": "BTC-USD", "ETH/USD": "ETH-USD"},
     sma_window=50,           # crypto trends turn faster, so a shorter average (50 days)
-    budget=0.25,             # 25% of the account
+    budget=0.20,             # 20% of the account
     rebalance_threshold=0.03,
     trading_cost_bps=25.0,   # crypto trading fees and spreads are higher than for ETFs
     benchmark="BTC/USD",

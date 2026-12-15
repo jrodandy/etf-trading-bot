@@ -1,12 +1,13 @@
 # Trading bots (paper trading)
 
-Three small bots that share one **Alpaca paper account** (fake money):
+Four small bots that share one **Alpaca paper account** (fake money):
 
 | Bot | Trades | Share of the account | Runs |
 |---|---|---|---|
-| ETF bot | Seven US ETFs | 60% | Weekdays |
-| Crypto bot | Bitcoin and Ethereum | 25% | Every day |
+| ETF bot | Seven US ETFs | 50% | Weekdays |
+| Crypto bot | Bitcoin and Ethereum | 20% | Every day |
 | Stocks bot | Anthropic (ANT) and SpaceX (SPCX) | 15% | Weekdays |
+| Day trader | AAPL, NVDA, TSLA, AMD, MSFT, in and out the same day | 15% | All day, on a small cloud server |
 
 Each bot only touches its own symbols and its own share of the money, so
 they never interfere. Both run by themselves on GitHub's servers. No
@@ -57,6 +58,26 @@ skipped until it has 50 days of trading history (Anthropic listed on Nov
 19, 2026, so it qualifies around early February 2027). Single companies
 can move far more than funds, which is why this bot gets the smallest share.
 
+## The day trader's rule
+
+Reads **5-minute candles** for five busy US stocks and looks for bullish
+candle patterns (*bullish engulfing* and *hammer*). It only buys when the
+price is also above **VWAP** and **RSI** is between 40 and 70. Every trade
+has a stop-loss just under the pattern and a profit target at twice that
+distance, held by Alpaca as a bracket order. It never holds overnight:
+anything left is sold at 3:55 p.m. New York time. Each trade risks about 1%
+of the day trader's money.
+
+> **In testing, this rule lost money** (about −16% over the last year,
+> while holding the same stocks gained about +10%). It runs on paper to
+> watch and learn from, not because it is expected to profit.
+
+It runs on a small cloud server because it has to watch the market all
+day. The **Day trader (deploy / logs)** workflow installs or updates it on
+the server, shows what it has been doing (`logs`), or switches it off
+(`stop`). The server's address and password live only in GitHub secrets
+(`DAYTRADER_SERVER_IP`, `DAYTRADER_SERVER_PASSWORD`).
+
 ## How it runs
 
 | Workflow | When | What it does |
@@ -99,4 +120,7 @@ account, threshold, trading costs) is in [`bot/config.py`](bot/config.py).
 * `bot/backtest.py` – the historical replay (`python -m bot.backtest etf` or `crypto`)
 * `bot/trader.py` – the live paper trader (`python -m bot.trader etf` or `crypto`)
 * `bot/dashboard.py` – builds the live dashboard page
+* `bot/daytrade.py` – the day-trading rule and its backtest engine
+* `bot/daylive.py` – the live day trader that runs on the server
+* `bot/daytrade_backtest.py`, `bot/daytrade_tune.py` – day-trading backtests
 * `tests/` – automatic checks

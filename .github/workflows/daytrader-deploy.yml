@@ -1,0 +1,94 @@
+name: Day trader (deploy / logs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy = install/update and restart the day trader; logs = show what it has been doing; stop = switch it off"
+        type: choice
+        options: [deploy, logs, stop]
+        default: deploy
+  push:
+    branches: [main]
+    paths: ["bot/**", "requirements.txt"]
+
+concurrency:
+  group: daytrader-deploy
+  cancel-in-progress: false
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    env:
+      HOST: ${{ secrets.DAYTRADER_SERVER_IP }}
+      SSHPASS: ${{ secrets.DAYTRADER_SERVER_PASSWORD }}
+      ACTION: ${{ inputs.action || 'deploy' }}
+    steps:
+      - name: Check the server is set up
+        id: check
+        run: |
+          if [ -z "$HOST" ] || [ -z "$SSHPASS" ]; then
+            echo "No server yet (add DAYTRADER_SERVER_IP and DAYTRADER_SERVER_PASSWORD secrets). Skipping." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
+      - name: Connect
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          sudo apt-get install -y -qq sshpass rsync >/dev/null
+          echo "SSH=sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 root@$HOST" >> "$GITHUB_ENV"
+      - name: Install / update and restart
+        if: steps.check.outputs.ready == 'true' && env.ACTION == 'deploy'
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          $SSH 'export DEBIAN_FRONTEND=noninteractive; command -v rsync >/dev/null && python3 -c "import ensurepip" 2>/dev/null || (apt-get update -qq && apt-get install -y -qq python3-venv rsync)'
+          sshpass -e rsync -az --delete --exclude .git -e "ssh -o StrictHostKeyChecking=accept-new" ./ "root@$HOST:/opt/daytrader/"
+          printf 'ALPACA_API_KEY=%s\nALPACA_SECRET_KEY=%s\n' "$ALPACA_API_KEY" "$ALPACA_SECRET_KEY" | $SSH 'umask 077; cat > /etc/daytrader.env'
+          $SSH 'bash -s' <<'REMOTE'
+          set -e
+          cd /opt/daytrader
+          [ -d .venv ] || python3 -m venv .venv
+          .venv/bin/pip install -q --upgrade pip
+          .venv/bin/pip install -q -r requirements.txt
+          cat > /etc/systemd/system/daytrader.service <<'UNIT'
+          [Unit]
+          Description=Paper day-trading bot
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          WorkingDirectory=/opt/daytrader
+          EnvironmentFile=/etc/daytrader.env
+          ExecStart=/opt/daytrader/.venv/bin/python -m bot.daylive
+          Restart=always
+          RestartSec=20
+
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          systemctl daemon-reload
+          systemctl enable daytrader >/dev/null 2>&1
+          systemctl restart daytrader
+          sleep 8
+          systemctl is-active daytrader
+          REMOTE
+          echo "## Day trader deployed and running" >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop
+        if: steps.check.outputs.ready == 'true' && env.ACTION == 'stop'
+        run: |
+          $SSH 'systemctl disable --now daytrader && echo stopped'
+          echo "## Day trader stopped" >> "$GITHUB_STEP_SUMMARY"
+      - name: Show recent activity
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          {
+            echo "### Recent day-trader activity (server time is UTC)"
+            echo '```'
+            $SSH 'systemctl is-active daytrader; journalctl -u daytrader -n 60 --no-pager -o short-iso'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
