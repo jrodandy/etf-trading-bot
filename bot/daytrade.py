@@ -45,6 +45,8 @@ class DayTradeConfig:
     flat_by: time = time(15, 55)
     max_trades_per_symbol_per_day: int = 3
     slippage_bps: float = 3.0            # assumed cost per side (spread + slippage)
+    patterns: tuple[str, ...] = ("engulfing", "hammer")
+    trend_ema: int = 0                   # >0: also require price above this EMA and above the day's open
 
 
 CONFIG = DayTradeConfig()
@@ -101,10 +103,18 @@ def add_signals(bars: pd.DataFrame, cfg: DayTradeConfig = CONFIG) -> pd.DataFram
     df["hammer"] = hammer(df)
     same_day_as_prev = pd.Series(df.index.date, index=df.index) == pd.Series(df.index.date, index=df.index).shift(1)
     df["engulfing"] &= same_day_as_prev  # the two candles must be from the same day
-    df["pattern_low"] = np.where(df["engulfing"], np.minimum(df["low"], df["low"].shift(1)), df["low"])
+    use_engulfing = df["engulfing"] & ("engulfing" in cfg.patterns)
+    df["pattern_low"] = np.where(use_engulfing, np.minimum(df["low"], df["low"].shift(1)), df["low"])
     t = pd.Series(df.index.time, index=df.index)
+    pattern = pd.Series(False, index=df.index)
+    for name in cfg.patterns:
+        pattern |= df[name]
+    if cfg.trend_ema > 0:
+        ema = df["close"].ewm(span=cfg.trend_ema, adjust=False).mean()
+        day_open = df["open"].groupby(df.index.date).transform("first")
+        pattern &= (df["close"] > ema) & (df["close"] > day_open)
     df["signal"] = (
-        (df["engulfing"] | df["hammer"])
+        pattern
         & (df["close"] > df["vwap"])
         & df["rsi"].between(cfg.rsi_min, cfg.rsi_max)
         & (t >= cfg.first_entry) & (t < cfg.last_entry)
@@ -178,7 +188,7 @@ def backtest_symbol(bars: pd.DataFrame, symbol: str, cfg: DayTradeConfig = CONFI
 
         ret = (exit_price * (1 - cost)) / (entry * (1 + cost)) - 1
         trades.append(Trade(symbol, idx[entry_i], idx[j], entry, exit_price, stop, target,
-                            "engulfing" if eng[i] else "hammer", reason,
+                            "engulfing" if eng[i] and "engulfing" in cfg.patterns else "hammer", reason,
                             (exit_price - entry) / risk, ret))
         per_day[dates[i]] = per_day.get(dates[i], 0) + 1
         i = j + 1
@@ -205,3 +215,11 @@ def daily_equity(trades: list[Trade], cfg: DayTradeConfig = CONFIG) -> pd.Series
     })
     daily = df.groupby("day")["contrib"].sum().sort_index()
     return (1 + daily).cumprod()
+
+
+def resample(bars: pd.DataFrame, minutes: int) -> pd.DataFrame:
+    """Turn 5-minute candles into bigger ones (e.g. 15-minute), day by day."""
+    if minutes == 5:
+        return bars
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    return bars.resample(f"{minutes}min").agg(agg).dropna(subset=["open"])

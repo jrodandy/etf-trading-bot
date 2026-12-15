@@ -27,6 +27,13 @@ jobs:
         run: |
           python -m bot.daytrade_backtest ${{ inputs.days || '365' }}
           cat output/daytrade_report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Try stricter variants (train / unseen test split)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python -m bot.daytrade_tune ${{ inputs.days || '365' }}
+          cat output/daytrade_tuning.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: daytrade-backtest
