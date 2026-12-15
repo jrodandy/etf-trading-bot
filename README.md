@@ -1,0 +1,69 @@
+# ETF trading bot (paper trading)
+
+A small bot that trades US ETFs in an **Alpaca paper account** (fake money).
+It runs by itself every weekday on GitHub's servers. No computer of yours
+needs to be on.
+
+> **This is not financial advice.** The bot is a learning project. Past
+> backtest results don't predict future results, and it is wired to paper
+> trading only. Using real money would need a deliberate code change.
+
+## The rule it follows
+
+Every weekday, for each of six ETFs:
+
+| ETF | What it holds |
+|---|---|
+| SPY | S&P 500 (large US companies) |
+| QQQ | Nasdaq-100 (large US tech-heavy companies) |
+| IWM | Small US companies |
+| EFA | Developed markets outside North America |
+| TLT | Long-term US government bonds |
+| GLD | Gold |
+
+* If the ETF's price is **above its 200-day average**, it's in an uptrend
+  and gets 1/6 of the account.
+* If not, that 1/6 sits in **cash**.
+* Small differences (under 2% of the account) are ignored to avoid
+  pointless trades.
+
+The idea is to ride long trends and step aside during long slides (like
+2008 or 2022). The cost is that it can lag in choppy markets.
+
+## How it runs
+
+| Workflow | When | What it does |
+|---|---|---|
+| **Tests and backtest** | Every code change, or by hand | Checks the code, replays the rule on prices since 2007, and posts a report on the run page |
+| **Daily paper trade** | Weekdays, 10:30 a.m. Toronto time (11:30 in summer) | Reads prices from Alpaca, works out the targets, and places the paper orders |
+
+To see results, open the repo's **Actions** tab and click a run. The
+summary shows the trend of each ETF, the targets and any orders placed.
+
+## Switching it on (one-time setup)
+
+1. Sign up at [alpaca.markets](https://alpaca.markets) and open the
+   **Paper Trading** dashboard (no money or ID needed for paper).
+2. Generate an API key there. Copy the **Key** and the **Secret**.
+3. In this GitHub repo, go to **Settings → Secrets and variables → Actions →
+   New repository secret** and add two secrets:
+   `ALPACA_API_KEY` and `ALPACA_SECRET_KEY`.
+4. Go to **Actions → Daily paper trade → Run workflow**. Leave "dry run"
+   ticked to see what it would do without trading.
+
+Until the keys are added, the daily run just notes that it isn't set up.
+
+Note: GitHub pauses scheduled workflows in repos with no activity for 60
+days. If that happens, the Actions tab shows a button to turn it back on.
+
+## Changing the settings
+
+Everything adjustable (ETF list, average length, threshold, trading costs)
+is in [`bot/config.py`](bot/config.py).
+
+## Files
+
+* `bot/strategy.py` – the trend rule
+* `bot/backtest.py` – the historical replay (`python -m bot.backtest`)
+* `bot/trader.py` – the live paper trader (`python -m bot.trader`)
+* `tests/` – automatic checks
