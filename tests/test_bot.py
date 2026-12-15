@@ -80,3 +80,27 @@ def test_completed_days_drops_todays_unfinished_bar():
         ["2026-12-13T00:00Z", "2026-12-14T00:00Z", "2026-12-15T00:00Z"]), "close": [1, 2, 3]})
     kept = completed_days(bars, datetime(2026, 12, 15, 15, 30, tzinfo=timezone.utc))
     assert kept["close"].tolist() == [1, 2]
+
+
+def test_dashboard_builds_without_network(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    import bot.dashboard as dash
+    from bot.config import SLEEVES
+
+    def fake_closes(sleeve, *_):
+        return _closes(**{s: np.linspace(100, 200, sleeve.sma_window + 5) for s in sleeve.symbols})
+
+    monkeypatch.setattr(dash, "fetch_closes", fake_closes)
+    ts = [1765800000 + 86400 * i for i in range(5)]
+    trading = NS(
+        get_account=lambda: NS(equity="101000", cash="50000"),
+        get_portfolio_history=lambda req: NS(timestamp=ts, equity=[100000, 100500, 0, 100800, 101000]),
+        get_all_positions=lambda: [NS(symbol="BTCUSD", market_value="15000", unrealized_pl="250")],
+        get_orders=lambda req: [NS(submitted_at=datetime(2026, 12, 15, 15, 30, tzinfo=timezone.utc), created_at=None,
+                                   notional="15000", qty=None, filled_avg_price="45000", status="filled",
+                                   side="buy", symbol="BTC/USD")],
+    )
+    page = dash.build(trading, "k", "s", datetime(2026, 12, 16, 12, tzinfo=timezone.utc))
+    assert "$101,000.00" in page and "xychart-beta" in page and "BTC/USD" in page
+    assert all(s in page for sl in SLEEVES.values() for s in sl.symbols)

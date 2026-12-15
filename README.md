@@ -54,8 +54,11 @@ Crypto is far more volatile than ETFs. Even with the trend rule, drops of
 | **Tests and backtest** | Every code change, or by hand | Checks the code, replays both rules on historical prices, and posts a report on the run page |
 | **Daily paper trade (ETFs)** | Weekdays, 10:30 a.m. Toronto time (11:30 in summer) | Reads prices from Alpaca, works out the targets, and places the paper orders |
 | **Daily paper trade (crypto)** | Every day, same time | Same, for Bitcoin and Ethereum |
+| **Update dashboard** | Every 2 hours and after each bot run | Rebuilds the live dashboard page |
 
-To see results, open the repo's **Actions** tab and click a run. The
+**Live dashboard:** open the [`dashboard` branch](../../tree/dashboard) for the account value chart, holdings, signals and recent orders. It refreshes every 2 hours and after each bot run.
+
+For details of a single run, open the repo's **Actions** tab and click a run. The
 summary shows the trend of each ETF, the targets and any orders placed.
 
 ## Switching it on (one-time setup)
@@ -85,4 +88,5 @@ account, threshold, trading costs) is in [`bot/config.py`](bot/config.py).
 * `bot/strategy.py` – the trend rule
 * `bot/backtest.py` – the historical replay (`python -m bot.backtest etf` or `crypto`)
 * `bot/trader.py` – the live paper trader (`python -m bot.trader etf` or `crypto`)
+* `bot/dashboard.py` – builds the live dashboard page
 * `tests/` – automatic checks
