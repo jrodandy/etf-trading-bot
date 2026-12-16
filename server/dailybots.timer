@@ -1,0 +1,8 @@
+[Unit]
+Description=Run the daily bots at 10:24 a.m. Toronto time
+
+[Timer]
+OnCalendar=*-*-* 10:24:00 America/Toronto
+
+[Install]
+WantedBy=timers.target

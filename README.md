@@ -82,10 +82,25 @@ backtest assumes. Trading every stock every day (more trades) did worse, and
 an earlier candle-pattern version lost money.
 
 It runs on a small cloud server because it has to watch the market all
-day. The **Day trader (deploy / logs)** workflow installs or updates it on
-the server, shows what it has been doing (`logs`), or switches it off
-(`stop`). The server's address and password live only in GitHub secrets
-(`DAYTRADER_SERVER_IP`, `DAYTRADER_SERVER_PASSWORD`).
+day. The server also runs the daily ETF, stocks and crypto bots at 10:24 a.m.
+Toronto time, and pulls the newest code from this repo by itself at 8:00 a.m.,
+8:45 a.m. and 5:00 p.m.
+
+**Server setup (one time):** open the droplet's **Access → Launch Droplet
+Console** and paste:
+
+```
+curl -fsSL https://raw.githubusercontent.com/jrodandy/etf-trading-bot/main/server/setup.sh | bash
+```
+
+It asks for the Alpaca paper keys once and starts everything. Useful
+commands in the console: `journalctl -u daytrader -n 50` (what the day
+trader did), `journalctl -u dailybots -n 50` (daily bots),
+`systemctl stop daytrader` (switch the day trader off).
+
+The setup downloads the code from this repo without a password, which works
+while the repo is public. If you make it private, tell Claude so the server
+can be given read access.
 
 ## How it runs
 

@@ -1,0 +1,8 @@
+[Unit]
+Description=Pull the latest bot code from GitHub and restart if it changed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/daytrader/server/update.sh

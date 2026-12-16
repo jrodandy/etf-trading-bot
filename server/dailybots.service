@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily paper-trading bots (ETF, stocks, crypto)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/daytrader
+EnvironmentFile=/etc/daytrader.env
+ExecStart=-/opt/daytrader/.venv/bin/python -m bot.trader etf
+ExecStart=-/opt/daytrader/.venv/bin/python -m bot.trader stocks
+ExecStart=-/opt/daytrader/.venv/bin/python -m bot.trader crypto

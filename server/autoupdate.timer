@@ -1,0 +1,8 @@
+[Unit]
+Description=Update the bot code before and after market hours
+
+[Timer]
+OnCalendar=*-*-* 08:00,08:45,17:00 America/Toronto
+
+[Install]
+WantedBy=timers.target

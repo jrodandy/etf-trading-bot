@@ -1,0 +1,14 @@
+[Unit]
+Description=Paper day-trading bot (opening-range breakout)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/daytrader
+EnvironmentFile=/etc/daytrader.env
+ExecStart=/opt/daytrader/.venv/bin/python -m bot.daylive
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target
