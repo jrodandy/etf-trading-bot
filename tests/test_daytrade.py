@@ -67,17 +67,17 @@ def test_no_entries_in_first_15_minutes():
     assert CONFIG.max_position * len(CONFIG.symbols) <= 1.0  # never more than 100% at once
 
 
-def test_live_sizing_and_entry_plan():
-    from bot.daylive import entry_plan, shares_for
-    # $15,000, risk 1% = $150; $1 risk per share -> 150 shares, but max 20% = $3,000 / $100 = 30 shares
+def test_live_sizing_and_plan():
+    from bot.daylive import plan_from_candle, shares_for
+    # $15,000, risk 1% = $150; $1 risk/share -> 150 shares, capped at 20% = $3,000 / $100 = 30
     assert shares_for(15_000, 100.0, 99.0) == 30
-    assert shares_for(15_000, 100.0, 90.0) == 15   # $10 risk per share -> 15 shares
-    assert shares_for(15_000, 100.0, 101.0) == 0
-    cfg = DayTradeConfig(rsi_min=0, rsi_max=100)
-    df = add_signals(_trend_day_with_engulfing([]), cfg)
-    plan = entry_plan(df, cfg)
-    assert plan and plan["pattern"] == "engulfing"
-    assert plan["stop"] == 100.89 and plan["target"] == round(101.4 + 2 * (101.4 - 100.89), 2)
+    assert shares_for(15_000, 100.0, 90.0) == 15
+    assert shares_for(15_000, 100.0, 110.0) == 15   # shorts: stop above entry
+    long = plan_from_candle(100, 101, 99.5, 100.8)
+    assert long["side"] == "long" and long["stop"] == 99.49 and long["target"] > 100.8
+    short = plan_from_candle(100, 100.5, 99, 99.2)
+    assert short["side"] == "short" and short["stop"] == 100.51 and short["target"] < 99.2
+    assert plan_from_candle(100, 100.1, 99.9, 100.02) is None   # too flat
 
 
 def test_orb_long_and_short_days():

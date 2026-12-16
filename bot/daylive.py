@@ -1,18 +1,20 @@
-"""Live day trader: runs all day on a server, against the Alpaca PAPER account.
+"""Live day trader: opening-range breakout, against the Alpaca PAPER account.
 
-Run with:  python -m bot.daylive
+Run with:  python -m bot.daylive        (runs all day on the server)
 
-Every 5 minutes during market hours it:
-1. downloads today's 5-minute candles for the day-trading stocks,
-2. checks the candle that just finished for a signal (rules in daytrade.py),
-3. on a signal, buys with a BRACKET order: Alpaca itself holds the stop-loss
-   and the profit target, so they work even if this program hiccups,
-4. at 3:55 p.m. New York time cancels leftover orders and sells everything
-   it holds, so it never keeps a position overnight.
+Each trading day (rules in orb.py):
+1. At 9:35:10 a.m. New York time, read each stock's opening 5-minute candle.
+2. Green candle -> buy; red candle -> sell short (if Alpaca allows shorting
+   that stock); almost flat -> skip.
+3. Every order is a BRACKET order: Alpaca itself holds the stop-loss (other
+   end of the opening candle) and the profit target, so they work even if
+   this program hiccups.
+4. At 3:55 p.m. it cancels leftover orders and closes everything, so nothing
+   is held overnight.
 
-It only touches its own stocks (see daytrade.py) and sizes trades from its
-own slice of the account (`budget`), so it doesn't interfere with the other
-bots. Needs ALPACA_API_KEY / ALPACA_SECRET_KEY in the environment.
+It only touches its own stocks and sizes trades from its own slice of the
+account (`budget`), so it doesn't interfere with the other bots.
+Needs ALPACA_API_KEY / ALPACA_SECRET_KEY in the environment.
 
 SAFETY: always connects to Alpaca's paper (fake-money) endpoint.
 """
@@ -25,22 +27,23 @@ import os
 import signal
 import sys
 import time as systime
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from bot.daytrade import CONFIG, add_signals
+from bot.orb import ORB, ORBConfig
 
 PAPER = True  # Do not change without a deliberate decision to trade real money.
 NY = ZoneInfo("America/New_York")
-ORDER_PREFIX = "day-"   # tags this bot's orders so it can count them
+ORDER_PREFIX = "orb-"
+ENTRY_AT = time(9, 35, 10)
 log = logging.getLogger("daytrader")
 
 
-def shares_for(sleeve_money: float, entry: float, stop: float, cfg=CONFIG) -> int:
-    """Whole shares to buy so a stop-out loses about `risk_per_trade` of the money."""
-    risk_per_share = entry - stop
+def shares_for(sleeve_money: float, entry: float, stop: float, cfg: ORBConfig = ORB) -> int:
+    """Whole shares so a stop-out loses about `risk_per_trade` of the money."""
+    risk_per_share = abs(entry - stop)
     if risk_per_share <= 0 or entry <= 0:
         return 0
     by_risk = sleeve_money * cfg.risk_per_trade / risk_per_share
@@ -48,111 +51,90 @@ def shares_for(sleeve_money: float, entry: float, stop: float, cfg=CONFIG) -> in
     return max(int(math.floor(min(by_risk, by_size))), 0)
 
 
-def entry_plan(df: pd.DataFrame, cfg=CONFIG) -> dict | None:
-    """If the last finished candle is a signal, return entry/stop/target."""
-    if df.empty or not bool(df["signal"].iloc[-1]):
+def plan_from_candle(o: float, h: float, l: float, c: float, cfg: ORBConfig = ORB) -> dict | None:
+    """Decide the trade from the opening candle. Entry is estimated at its close."""
+    if o <= 0 or abs(c - o) / o < cfg.min_range_pct or h <= l:
         return None
-    last = df.iloc[-1]
-    entry = float(last["close"])          # the next candle opens about here
-    stop = round(float(last["pattern_low"]) - 0.01, 2)
-    if entry - stop <= 0 or (entry - stop) / entry < 0.0005:
+    if c > o:
+        stop = round(l - 0.01, 2)
+        risk = c - stop
+        return {"side": "long", "entry": c, "stop": stop, "target": round(c + cfg.reward_risk * risk, 2)}
+    if not cfg.allow_short:
         return None
-    target = round(entry + cfg.reward_risk * (entry - stop), 2)
-    return {"entry": entry, "stop": stop, "target": target,
-            "pattern": "engulfing" if bool(last["engulfing"]) else "hammer"}
+    stop = round(h + 0.01, 2)
+    risk = stop - c
+    return {"side": "short", "entry": c, "stop": stop, "target": round(c - cfg.reward_risk * risk, 2)}
 
 
 class DayTrader:
-    def __init__(self, api_key: str, secret_key: str, cfg=CONFIG):
+    def __init__(self, api_key: str, secret_key: str, cfg: ORBConfig = ORB):
         from alpaca.data.historical import StockHistoricalDataClient
         from alpaca.trading.client import TradingClient
 
         self.cfg = cfg
         self.trading = TradingClient(api_key, secret_key, paper=PAPER)
         self.data = StockHistoricalDataClient(api_key, secret_key)
+        self.entered_on = None
         self.flattened_on = None
 
-    # ------------------------------------------------------------ helpers
-    def candles(self, now: datetime) -> dict[str, pd.DataFrame]:
-        """Finished 5-minute candles from the last two sessions (RSI needs history)."""
+    def opening_candles(self, day_open: datetime) -> dict[str, pd.Series]:
         from alpaca.data.enums import DataFeed
         from alpaca.data.requests import StockBarsRequest
         from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
         df = self.data.get_stock_bars(StockBarsRequest(
             symbol_or_symbols=self.cfg.symbols,
-            timeframe=TimeFrame(self.cfg.timeframe_minutes, TimeFrameUnit.Minute),
-            start=now - timedelta(days=4), end=now, feed=DataFeed.IEX)).df
+            timeframe=TimeFrame(self.cfg.opening_minutes, TimeFrameUnit.Minute),
+            start=day_open, end=day_open + timedelta(minutes=self.cfg.opening_minutes),
+            feed=DataFeed.IEX)).df
         out = {}
         if df.empty:
             return out
         for sym in self.cfg.symbols:
-            if sym not in df.index.get_level_values("symbol"):
-                continue
-            bars = df.xs(sym, level="symbol").copy()
-            bars.index = pd.to_datetime(bars.index).tz_convert(NY)
-            bars = bars.between_time("09:30", "15:59")
-            # Drop the candle that is still forming.
-            bars = bars[bars.index + pd.Timedelta(minutes=self.cfg.timeframe_minutes) <= now.astimezone(NY)]
-            out[sym] = bars[["open", "high", "low", "close", "volume"]]
+            if sym in df.index.get_level_values("symbol"):
+                out[sym] = df.xs(sym, level="symbol").iloc[0]
         return out
 
-    def trades_today(self, now: datetime) -> dict[str, int]:
-        from alpaca.trading.enums import QueryOrderStatus
-        from alpaca.trading.requests import GetOrdersRequest
-
-        midnight = now.astimezone(NY).replace(hour=0, minute=0, second=0, microsecond=0)
-        orders = self.trading.get_orders(GetOrdersRequest(
-            status=QueryOrderStatus.ALL, after=midnight, symbols=self.cfg.symbols, limit=500))
-        counts: dict[str, int] = {}
-        for o in orders:
-            if (o.client_order_id or "").startswith(ORDER_PREFIX):
-                counts[o.symbol] = counts.get(o.symbol, 0) + 1
-        return counts
-
-    def my_positions(self) -> dict[str, float]:
-        return {p.symbol: float(p.qty) for p in self.trading.get_all_positions() if p.symbol in self.cfg.symbols}
-
-    # ------------------------------------------------------------ actions
-    def check_entries(self, now: datetime) -> None:
+    def enter(self, now: datetime) -> None:
         from alpaca.trading.enums import OrderClass, OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest, StopLossRequest, TakeProfitRequest
 
-        t = now.astimezone(NY).time()
-        if not (self.cfg.first_entry <= t < self.cfg.last_entry):
-            return
-        held = self.my_positions()
-        counts = self.trades_today(now)
+        ny = now.astimezone(NY)
+        day_open = ny.replace(hour=9, minute=30, second=0, microsecond=0)
         money = float(self.trading.get_account().equity) * self.cfg.budget
-        today = now.astimezone(NY).date()
-        for sym, bars in self.candles(now).items():
-            if sym in held or counts.get(sym, 0) >= self.cfg.max_trades_per_symbol_per_day:
+        held = {p.symbol for p in self.trading.get_all_positions()}
+        for sym, bar in self.opening_candles(day_open).items():
+            if sym in held:
                 continue
-            if bars.empty or bars.index[-1].date() != today:
-                continue
-            plan = entry_plan(add_signals(bars, self.cfg), self.cfg)
+            plan = plan_from_candle(bar["open"], bar["high"], bar["low"], bar["close"], self.cfg)
             if not plan:
+                log.info("%s: opening candle too flat, skipping today", sym)
                 continue
+            if plan["side"] == "short":
+                asset = self.trading.get_asset(sym)
+                if not (asset.shortable and asset.easy_to_borrow):
+                    log.info("%s: can't short today, skipping", sym)
+                    continue
             qty = shares_for(money, plan["entry"], plan["stop"], self.cfg)
             if qty < 1:
-                log.info("%s signal skipped: less than one share fits the risk limit", sym)
                 continue
             order = MarketOrderRequest(
-                symbol=sym, qty=qty, side=OrderSide.BUY, time_in_force=TimeInForce.DAY,
+                symbol=sym, qty=qty, time_in_force=TimeInForce.DAY,
+                side=OrderSide.BUY if plan["side"] == "long" else OrderSide.SELL,
                 order_class=OrderClass.BRACKET,
                 take_profit=TakeProfitRequest(limit_price=plan["target"]),
                 stop_loss=StopLossRequest(stop_price=plan["stop"]),
-                client_order_id=f"{ORDER_PREFIX}{sym}-{now:%Y%m%d%H%M%S}",
+                client_order_id=f"{ORDER_PREFIX}{sym}-{ny:%Y%m%d}",
             )
             try:
                 self.trading.submit_order(order)
-                log.info("BUY %s x%d (%s) entry~%.2f stop %.2f target %.2f",
-                         sym, qty, plan["pattern"], plan["entry"], plan["stop"], plan["target"])
+                log.info("%s %s x%d entry~%.2f stop %.2f target %.2f", plan["side"].upper(), sym, qty,
+                         plan["entry"], plan["stop"], plan["target"])
             except Exception as exc:
                 log.warning("Order for %s failed: %s", sym, exc)
+        self.entered_on = ny.date()
 
     def flatten(self, now: datetime) -> None:
-        """Cancel this bot's open orders and sell all its positions."""
         from alpaca.trading.enums import QueryOrderStatus
         from alpaca.trading.requests import GetOrdersRequest
 
@@ -162,32 +144,41 @@ class DayTrader:
             except Exception as exc:
                 log.warning("Cancel %s failed: %s", o.symbol, exc)
         systime.sleep(2)
-        for sym in self.my_positions():
-            try:
-                self.trading.close_position(sym)
-                log.info("End of day: closed %s", sym)
-            except Exception as exc:
-                log.warning("Closing %s failed: %s", sym, exc)
+        for p in self.trading.get_all_positions():
+            if p.symbol in self.cfg.symbols:
+                try:
+                    self.trading.close_position(p.symbol)
+                    log.info("End of day: closed %s", p.symbol)
+                except Exception as exc:
+                    log.warning("Closing %s failed: %s", p.symbol, exc)
         self.flattened_on = now.astimezone(NY).date()
 
-    # ------------------------------------------------------------ main loop
     def step(self, now: datetime) -> float:
         """Do whatever is due now; return seconds to sleep."""
         clock = self.trading.get_clock()
         if not clock.is_open:
-            wait = (clock.next_open - now).total_seconds()
             log.info("Market closed. Next open %s.", clock.next_open.astimezone(NY))
-            return max(min(wait, 3600), 30)
+            return max(min((clock.next_open - now).total_seconds(), 3600), 30)
         ny = now.astimezone(NY)
-        if ny.time() >= self.cfg.flat_by:
+        flat_by = time(*map(int, self.cfg.flat_by.split(":")))
+        if ny.time() >= flat_by:
             if self.flattened_on != ny.date():
                 self.flatten(now)
             return 60
-        self.check_entries(now)
-        # Wake 15 seconds after the next 5-minute candle closes.
-        m = self.cfg.timeframe_minutes
-        nxt = ny.replace(second=0, microsecond=0) + timedelta(minutes=m - ny.minute % m)
-        return max((nxt - ny).total_seconds() + 15, 5)
+        entry_at = ENTRY_AT if self.cfg.opening_minutes == 5 else \
+            time(9, 30 + self.cfg.opening_minutes, 10)
+        if ny.time() < entry_at:
+            target = ny.replace(hour=entry_at.hour, minute=entry_at.minute, second=entry_at.second, microsecond=0)
+            return max((target - ny).total_seconds(), 1)
+        if self.entered_on != ny.date():
+            late = (datetime.combine(ny.date(), ny.time()) - datetime.combine(ny.date(), entry_at)) > timedelta(minutes=10)
+            if late:
+                # Started too long after the open: the opening signal is stale, so sit today out.
+                log.info("Too late for today's opening trade; waiting for tomorrow.")
+                self.entered_on = ny.date()
+            else:
+                self.enter(now)
+        return 60
 
 
 def main() -> int:
@@ -198,11 +189,11 @@ def main() -> int:
         return 1
     bot = DayTrader(api_key, secret_key)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    log.info("Day trader started (paper). Stocks: %s", ", ".join(CONFIG.symbols))
+    log.info("Day trader started (paper, opening-range breakout). Stocks: %s", ", ".join(ORB.symbols))
     while True:
         try:
             wait = bot.step(datetime.now(timezone.utc))
-        except Exception as exc:  # network blips etc.: log and try again shortly
+        except Exception as exc:
             log.exception("Error in loop: %s", exc)
             wait = 30
         systime.sleep(wait)
