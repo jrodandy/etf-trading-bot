@@ -71,24 +71,52 @@ jobs:
           [Install]
           WantedBy=multi-user.target
           UNIT
+          cat > /etc/systemd/system/dailybots.service <<'UNIT'
+          [Unit]
+          Description=Daily paper-trading bots (ETF, stocks, crypto)
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          WorkingDirectory=/opt/daytrader
+          EnvironmentFile=/etc/daytrader.env
+          ExecStart=-/opt/daytrader/.venv/bin/python -m bot.trader etf
+          ExecStart=-/opt/daytrader/.venv/bin/python -m bot.trader stocks
+          ExecStart=-/opt/daytrader/.venv/bin/python -m bot.trader crypto
+          UNIT
+          cat > /etc/systemd/system/dailybots.timer <<'UNIT'
+          [Unit]
+          Description=Run the daily bots at 10:24 a.m. Toronto time
+
+          [Timer]
+          OnCalendar=*-*-* 10:24:00 America/Toronto
+          Persistent=false
+
+          [Install]
+          WantedBy=timers.target
+          UNIT
+          timedatectl set-timezone America/Toronto || true
           systemctl daemon-reload
           systemctl enable daytrader >/dev/null 2>&1
           systemctl restart daytrader
+          systemctl enable --now dailybots.timer >/dev/null 2>&1
           sleep 8
           systemctl is-active daytrader
+          systemctl list-timers dailybots.timer --no-pager
           REMOTE
           echo "## Day trader deployed and running" >> "$GITHUB_STEP_SUMMARY"
       - name: Stop
         if: steps.check.outputs.ready == 'true' && env.ACTION == 'stop'
         run: |
-          $SSH 'systemctl disable --now daytrader && echo stopped'
+          $SSH 'systemctl disable --now daytrader dailybots.timer && echo stopped'
           echo "## Day trader stopped" >> "$GITHUB_STEP_SUMMARY"
       - name: Show recent activity
         if: steps.check.outputs.ready == 'true'
         run: |
           {
-            echo "### Recent day-trader activity (server time is UTC)"
+            echo "### Recent activity (server time is Toronto time)"
             echo '```'
-            $SSH 'systemctl is-active daytrader; journalctl -u daytrader -n 60 --no-pager -o short-iso'
+            $SSH 'echo "day trader: $(systemctl is-active daytrader)"; systemctl list-timers dailybots.timer --no-pager; echo; echo "--- day trader ---"; journalctl -u daytrader -n 40 --no-pager -o short-iso; echo; echo "--- daily bots ---"; journalctl -u dailybots -n 40 --no-pager -o short-iso'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
