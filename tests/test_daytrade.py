@@ -90,3 +90,18 @@ def test_orb_long_and_short_days():
                  start="2026-12-15 09:30")
     t = orb_bt(down, "X", cfg)[0]
     assert t.pattern == "orb-short" and t.stop == 100.51 and t.reason == "close" and t.ret > 0
+
+
+def test_in_play_filter_keeps_highest_relative_volume():
+    from bot.orb import ORBConfig, backtest_universe
+    cfg = ORBConfig(in_play_top=1, rvol_lookback=5, slippage_bps=0, reward_risk=2.0)
+    def days(vol_last):
+        frames = []
+        for d in range(7):
+            v = vol_last if d == 6 else 100
+            frames.append(_bars([[100, 101, 99.5, 100.8, v], [100.8, 101, 100.7, 100.9, 1]],
+                                start=f"2026-12-{7 + d:02d} 09:30"))
+        return pd.concat(frames)
+    trades = backtest_universe({"HOT": days(500), "COLD": days(100)}, cfg)
+    last_day = {t.symbol for t in trades if t.entry_time.day == 13}
+    assert last_day == {"HOT"}

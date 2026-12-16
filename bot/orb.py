@@ -37,6 +37,21 @@ class ORBConfig:
     max_position: float = 0.20      # at most 20% of the day trader's money in one stock
     slippage_bps: float = 3.0       # assumed cost per side
     flat_by: str = "15:55"
+    # "Stocks in play": each morning, only trade the stocks whose opening
+    # candle had the most volume compared with their usual opening volume.
+    # 0 = trade every stock in `symbols` every day.
+    in_play_top: int = 0
+    rvol_lookback: int = 14         # days used for "usual" opening volume
+    min_rvol: float = 1.0           # opening volume must be at least this times usual
+
+
+# Fast-moving, heavily traded US stocks for the active version. None of them
+# are held by the other bots.
+ACTIVE_UNIVERSE = [
+    "AAPL", "NVDA", "TSLA", "AMD", "MSFT", "META", "AMZN", "GOOGL", "NFLX", "AVGO",
+    "PLTR", "COIN", "MSTR", "SMCI", "MU", "INTC", "BA", "JPM", "UBER", "SHOP",
+    "SOFI", "MARA", "HOOD", "ARM", "RIVN",
+]
 
 
 ORB = ORBConfig()
@@ -120,3 +135,32 @@ def daily_equity(trades: list[Trade], cfg: ORBConfig = ORB) -> pd.Series:
     df = pd.DataFrame({"day": [t.exit_time.normalize() for t in trades],
                        "contrib": [position_fraction(t, cfg) * t.ret for t in trades]})
     return (1 + df.groupby("day")["contrib"].sum().sort_index()).cumprod()
+
+
+def opening_rvol(bars: dict[str, pd.DataFrame], cfg: ORBConfig = ORB) -> pd.DataFrame:
+    """Relative volume of each day's opening range vs the previous `rvol_lookback` days.
+
+    Rows are dates, columns are symbols. Uses only past days for the average,
+    so it is known at 9:35 a.m.
+    """
+    n = cfg.opening_minutes // 5
+    cols = {}
+    for sym, b in bars.items():
+        first = b.groupby(b.index.date).head(n)
+        vol = first.groupby(first.index.date)["volume"].sum()
+        usual = vol.shift(1).rolling(cfg.rvol_lookback, min_periods=5).mean()
+        cols[sym] = vol / usual
+    return pd.DataFrame(cols)
+
+
+def backtest_universe(bars: dict[str, pd.DataFrame], cfg: ORBConfig = ORB) -> list[Trade]:
+    """Backtest every symbol, keeping only each day's stocks in play if in_play_top > 0."""
+    trades = [t for s, b in bars.items() for t in backtest_symbol(b, s, cfg)]
+    if cfg.in_play_top <= 0:
+        return trades
+    rvol = opening_rvol(bars, cfg)
+    keep = set()
+    for day, row in rvol.iterrows():
+        top = row[row >= cfg.min_rvol].dropna().sort_values(ascending=False).head(cfg.in_play_top)
+        keep.update((day, sym) for sym in top.index)
+    return [t for t in trades if (t.entry_time.date(), t.symbol) in keep]

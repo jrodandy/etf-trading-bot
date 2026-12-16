@@ -9,7 +9,6 @@ Run with:  python -m bot.orb_backtest [days]     (default 730 = about 2 years)
 
 from __future__ import annotations
 
-import itertools
 import os
 import sys
 from dataclasses import replace
@@ -18,11 +17,12 @@ import pandas as pd
 
 from bot.daytrade_backtest import fetch_intraday, max_drawdown
 from bot.daytrade_tune import split
-from bot.orb import ORB, backtest_symbol, daily_equity
+from bot.orb import ACTIVE_UNIVERSE, ORB, backtest_universe, daily_equity
 
 
 def evaluate(bars, cfg):
-    trades = [t for s, b in bars.items() for t in backtest_symbol(b, s, cfg)]
+    bars = {s: b for s, b in bars.items() if s in cfg.symbols}
+    trades = backtest_universe(bars, cfg)
     eq = daily_equity(trades, cfg)
     if eq.empty:
         return {"ret": 0.0, "dd": 0.0, "trades": 0, "win": 0.0, "avg_r": 0.0}
@@ -37,43 +37,35 @@ def row(name, r):
 
 def main(argv):
     days = int(argv[0]) if argv else 730
-    bars = fetch_intraday(ORB.symbols, days, 5)
+    bars = fetch_intraday(ACTIVE_UNIVERSE, days, 5)
     train, test, cut = split(bars)
-    full = evaluate(bars, ORB)
+    universe = [s for s in ACTIVE_UNIVERSE if s in bars]
 
-    variants = []
-    for minutes, rr, short in itertools.product([5, 15, 30], [2.0, 5.0, 10.0], [True, False]):
-        cfg = replace(ORB, opening_minutes=minutes, reward_risk=rr, allow_short=short)
-        variants.append((cfg, evaluate(train, cfg)))
-    variants.sort(key=lambda v: v[1]["ret"], reverse=True)
-    best_cfg = variants[0][0]
-
+    versions = {
+        "Current: 5 stocks, every day": ORB,
+        "25 stocks, every day": replace(ORB, symbols=universe, max_position=0.04),
+        "25 stocks, top 10 in play": replace(ORB, symbols=universe, in_play_top=10, max_position=0.10),
+        "25 stocks, top 5 in play": replace(ORB, symbols=universe, in_play_top=5),
+        "25 stocks, top 5 in play, 2% risk": replace(ORB, symbols=universe, in_play_top=5, risk_per_trade=0.02),
+        "25 stocks, top 3 in play, 15-min range": replace(ORB, symbols=universe, in_play_top=3, opening_minutes=15,
+                                                          max_position=0.33),
+    }
     hdr = ["| Version | Return | Worst drop | Trades | Win rate | Avg per trade |", "|---|---|---|---|---|---|"]
     lines = [
-        "# Opening-range breakout backtest",
+        "# Opening-range breakout: more active versions",
         "",
-        f"Stocks: {', '.join(ORB.symbols)}. 5-minute candles, {days} days. Costs {ORB.slippage_bps:g} bps per side. "
-        f"Risk {ORB.risk_per_trade*100:g}% of the day trader's money per trade.",
+        f"5-minute candles, {days} days, costs {ORB.slippage_bps:g} bps per side. Universe: {', '.join(universe)}.",
+        "Each version never puts more than 100% of the day trader's money to work at once.",
         "",
-        "## Default rule, whole period",
-        "", *hdr, row("Default (5-min range, 10R, long+short)", full),
-        "",
-        f"## Settings tried on training data (start to {cut.date()}), top 6",
-        "", "| Opening range | Target | Shorts | Return | Worst drop | Trades | Win rate | Avg |", "|---|---|---|---|---|---|---|---|",
-    ]
-    for cfg, r in variants[:6]:
-        lines.append(f"| {cfg.opening_minutes} min | {cfg.reward_risk:g}R | {'yes' if cfg.allow_short else 'no'} | "
-                     f"{r['ret']*100:+.1f}% | {r['dd']*100:.1f}% | {r['trades']} | {r['win']*100:.0f}% | {r['avg_r']:+.2f}R |")
-    lines += [
-        "",
-        f"## The honest check: unseen test period ({cut.date()} to end)",
+        "## Whole period",
         "", *hdr,
-        row(f"Best training setting ({best_cfg.opening_minutes} min, {best_cfg.reward_risk:g}R, shorts {'yes' if best_cfg.allow_short else 'no'})",
-            evaluate(test, best_cfg)),
-        row("Default rule", evaluate(test, ORB)),
-        "",
-        "_Past results do not predict future results._",
     ]
+    lines += [row(name, evaluate(bars, cfg)) for name, cfg in versions.items()]
+    lines += ["", f"## Training only (start to {cut.date()})", "", *hdr]
+    lines += [row(name, evaluate(train, cfg)) for name, cfg in versions.items()]
+    lines += ["", f"## The honest check: unseen test period ({cut.date()} to end)", "", *hdr]
+    lines += [row(name, evaluate(test, cfg)) for name, cfg in versions.items()]
+    lines += ["", "_Past results do not predict future results._"]
     text = "\n".join(lines)
     print(text)
     os.makedirs("output", exist_ok=True)
