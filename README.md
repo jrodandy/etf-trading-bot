@@ -7,7 +7,7 @@ Four small bots that share one **Alpaca paper account** (fake money):
 | ETF bot | Seven US ETFs | 50% | Weekdays |
 | Crypto bot | Bitcoin and Ethereum | 20% | Every day |
 | Stocks bot | Anthropic (ANT) and SpaceX (SPCX) | 15% | Weekdays |
-| Day trader | AAPL, NVDA, TSLA, AMD, MSFT, from the 9:30 open, out by 3:55 | 15% | All day, on a small cloud server |
+| Day trader | The 5 hottest of 25 fast stocks each morning, from the open, out by 3:55 | 15% | All day, on a small cloud server |
 
 Each bot only touches its own symbols and its own share of the money, so
 they never interfere. Both run by themselves on GitHub's servers. No
@@ -60,22 +60,26 @@ can move far more than funds, which is why this bot gets the smallest share.
 
 ## The day trader's rule
 
-An **opening-range breakout**, a well-studied day-trading approach. Each
-trading day, for AAPL, NVDA, TSLA, AMD and MSFT:
+An **opening-range breakout on the morning's "stocks in play"**, a
+well-studied day-trading approach. It watches 25 fast-moving, heavily traded
+US stocks (see `ACTIVE_UNIVERSE` in `bot/orb.py`). Each trading day:
 
-* At 9:35 a.m. New York time it reads the **opening 5-minute candle**.
-* Green candle → **buy**. Red candle → **sell short**. Almost flat → skip.
+* At 9:35 a.m. New York time it reads every stock's **opening 5-minute
+  candle** and picks the **5 stocks in play**: the ones trading the most
+  volume compared with their usual opening volume. That's where the action is.
+* For each of those: green candle → **buy**. Red candle → **sell short**.
 * The stop-loss sits at the other end of the opening candle. The profit
-  target is 10× that distance, so most winners simply ride until the close.
-  Alpaca holds both as a bracket order.
+  target is 10× that distance, so most winners ride until the close. Alpaca
+  holds both as a bracket order.
 * Everything still open is closed at 3:55 p.m. Never held overnight.
 * Each trade risks about 1% of the day trader's money.
 
-Backtest (5 stocks, last 2 years, with costs): **+11%** on the day trader's
-money, worst drop −8%, about 34% of trades win (wins are much bigger than
-losses). On the last 8 months, kept aside as an unseen check, it made
-**+6.4%**. A modest edge, not a money machine. An earlier candle-pattern
-version lost money and was replaced.
+Backtest (last 2 years, with costs): **+60%** on the day trader's money,
+worst drop −17%. On the last 8 months, kept aside as an unseen check:
+**+12.7%**. Caveats: the 25 stocks were picked from today's popular names,
+which flatters the past, and real fills on fast stocks can be worse than a
+backtest assumes. Trading every stock every day (more trades) did worse, and
+an earlier candle-pattern version lost money.
 
 It runs on a small cloud server because it has to watch the market all
 day. The **Day trader (deploy / logs)** workflow installs or updates it on

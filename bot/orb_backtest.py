@@ -42,10 +42,10 @@ def main(argv):
     universe = [s for s in ACTIVE_UNIVERSE if s in bars]
 
     versions = {
-        "Current: 5 stocks, every day": ORB,
-        "25 stocks, every day": replace(ORB, symbols=universe, max_position=0.04),
+        "Old: 5 stocks, every day": replace(ORB, symbols=["AAPL", "NVDA", "TSLA", "AMD", "MSFT"], in_play_top=0),
+        "25 stocks, every day": replace(ORB, symbols=universe, in_play_top=0, max_position=0.04),
         "25 stocks, top 10 in play": replace(ORB, symbols=universe, in_play_top=10, max_position=0.10),
-        "25 stocks, top 5 in play": replace(ORB, symbols=universe, in_play_top=5),
+        "Live: 25 stocks, top 5 in play": replace(ORB, symbols=universe, in_play_top=5),
         "25 stocks, top 5 in play, 2% risk": replace(ORB, symbols=universe, in_play_top=5, risk_per_trade=0.02),
         "25 stocks, top 3 in play, 15-min range": replace(ORB, symbols=universe, in_play_top=3, opening_minutes=15,
                                                           max_position=0.33),

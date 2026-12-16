@@ -105,3 +105,13 @@ def test_in_play_filter_keeps_highest_relative_volume():
     trades = backtest_universe({"HOT": days(500), "COLD": days(100)}, cfg)
     last_day = {t.symbol for t in trades if t.entry_time.day == 13}
     assert last_day == {"HOT"}
+
+
+def test_live_in_play_picks_top_relative_volume():
+    from bot.daylive import DayTrader
+    from bot.orb import ORBConfig
+    bot = object.__new__(DayTrader)
+    bot.cfg = ORBConfig(in_play_top=2)
+    bot.usual_volume = {"A": 100, "B": 100, "C": 100, "D": 100}
+    candles = {s: pd.Series({"volume": v}) for s, v in {"A": 300, "B": 50, "C": 500, "D": 150}.items()}
+    assert bot.in_play(candles) == ["C", "A"]

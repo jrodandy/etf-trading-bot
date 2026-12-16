@@ -62,7 +62,9 @@ def test_plan_orders_sells_first_and_skips_small_gaps():
 def test_budgets_split_the_account():
     from bot.daytrade import CONFIG as DAY
     assert abs(sum(s.budget for s in SLEEVES.values()) + DAY.budget - 1.0) < 1e-9
-    all_symbols = [sym for s in SLEEVES.values() for sym in s.symbols] + DAY.symbols
+    from bot.orb import ORB
+    assert ORB.budget == DAY.budget
+    all_symbols = [sym for s in SLEEVES.values() for sym in s.symbols] + ORB.symbols
     assert len(all_symbols) == len(set(all_symbols))  # no symbol in two bots
 
 

@@ -25,9 +25,18 @@ import pandas as pd
 from bot.daytrade import Trade
 
 
+# Fast-moving, heavily traded US stocks for the active version. None of them
+# are held by the other bots.
+ACTIVE_UNIVERSE = [
+    "AAPL", "NVDA", "TSLA", "AMD", "MSFT", "META", "AMZN", "GOOGL", "NFLX", "AVGO",
+    "PLTR", "COIN", "MSTR", "SMCI", "MU", "INTC", "BA", "JPM", "UBER", "SHOP",
+    "SOFI", "MARA", "HOOD", "ARM", "RIVN",
+]
+
+
 @dataclass(frozen=True)
 class ORBConfig:
-    symbols: list[str] = field(default_factory=lambda: ["AAPL", "NVDA", "TSLA", "AMD", "MSFT"])
+    symbols: list[str] = field(default_factory=lambda: list(ACTIVE_UNIVERSE))
     opening_minutes: int = 5        # length of the opening range
     reward_risk: float = 10.0       # 10R is far away: most winners exit at the close
     allow_short: bool = True
@@ -39,19 +48,13 @@ class ORBConfig:
     flat_by: str = "15:55"
     # "Stocks in play": each morning, only trade the stocks whose opening
     # candle had the most volume compared with their usual opening volume.
-    # 0 = trade every stock in `symbols` every day.
-    in_play_top: int = 0
+    # 0 = trade every stock in `symbols` every day. Backtests found the top 5
+    # worked best (see orb_backtest.py).
+    in_play_top: int = 5
     rvol_lookback: int = 14         # days used for "usual" opening volume
     min_rvol: float = 1.0           # opening volume must be at least this times usual
 
 
-# Fast-moving, heavily traded US stocks for the active version. None of them
-# are held by the other bots.
-ACTIVE_UNIVERSE = [
-    "AAPL", "NVDA", "TSLA", "AMD", "MSFT", "META", "AMZN", "GOOGL", "NFLX", "AVGO",
-    "PLTR", "COIN", "MSTR", "SMCI", "MU", "INTC", "BA", "JPM", "UBER", "SHOP",
-    "SOFI", "MARA", "HOOD", "ARM", "RIVN",
-]
 
 
 ORB = ORBConfig()

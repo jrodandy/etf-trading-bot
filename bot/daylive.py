@@ -3,8 +3,11 @@
 Run with:  python -m bot.daylive        (runs all day on the server)
 
 Each trading day (rules in orb.py):
-1. At 9:35:10 a.m. New York time, read each stock's opening 5-minute candle.
-2. Green candle -> buy; red candle -> sell short (if Alpaca allows shorting
+1. Before the open, work out each stock's usual opening volume (last 14 days).
+   At 9:35:10 a.m. New York time, read each stock's opening 5-minute candle
+   and keep only the "stocks in play": the 5 with the biggest opening volume
+   compared with usual (and at least their usual amount).
+2. For those: green candle -> buy; red candle -> sell short (if Alpaca allows shorting
    that stock); almost flat -> skip.
 3. Every order is a BRACKET order: Alpaca itself holds the stop-loss (other
    end of the opening candle) and the profit target, so they work even if
@@ -76,6 +79,8 @@ class DayTrader:
         self.data = StockHistoricalDataClient(api_key, secret_key)
         self.entered_on = None
         self.flattened_on = None
+        self.usual_volume: dict[str, float] = {}
+        self.usual_for = None
 
     def opening_candles(self, day_open: datetime) -> dict[str, pd.Series]:
         from alpaca.data.enums import DataFeed
@@ -95,6 +100,39 @@ class DayTrader:
                 out[sym] = df.xs(sym, level="symbol").iloc[0]
         return out
 
+    def load_usual_volume(self, day_open: datetime) -> None:
+        """Average opening-range volume per stock over the previous days."""
+        from alpaca.data.enums import DataFeed
+        from alpaca.data.requests import StockBarsRequest
+        from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
+
+        df = self.data.get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=self.cfg.symbols,
+            timeframe=TimeFrame(self.cfg.opening_minutes, TimeFrameUnit.Minute),
+            start=day_open - timedelta(days=self.cfg.rvol_lookback * 2 + 7), end=day_open,
+            feed=DataFeed.IEX)).df
+        usual = {}
+        for sym in self.cfg.symbols:
+            if df.empty or sym not in df.index.get_level_values("symbol"):
+                continue
+            bars = df.xs(sym, level="symbol")
+            idx = pd.to_datetime(bars.index).tz_convert(NY)
+            opening = bars["volume"][(idx.hour == 9) & (idx.minute == 30)]
+            if len(opening) >= 5:
+                usual[sym] = float(opening.tail(self.cfg.rvol_lookback).mean())
+        self.usual_volume, self.usual_for = usual, day_open.date()
+        log.info("Loaded usual opening volume for %d stocks", len(usual))
+
+    def in_play(self, candles: dict[str, pd.Series]) -> list[str]:
+        if self.cfg.in_play_top <= 0:
+            return list(candles)
+        rvol = {s: float(c["volume"]) / self.usual_volume[s] for s, c in candles.items()
+                if self.usual_volume.get(s)}
+        ranked = sorted((s for s, r in rvol.items() if r >= self.cfg.min_rvol), key=rvol.get, reverse=True)
+        picks = ranked[:self.cfg.in_play_top]
+        log.info("Stocks in play today: %s", ", ".join(f"{s} ({rvol[s]:.1f}x)" for s in picks) or "none")
+        return picks
+
     def enter(self, now: datetime) -> None:
         from alpaca.trading.enums import OrderClass, OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest, StopLossRequest, TakeProfitRequest
@@ -103,7 +141,11 @@ class DayTrader:
         day_open = ny.replace(hour=9, minute=30, second=0, microsecond=0)
         money = float(self.trading.get_account().equity) * self.cfg.budget
         held = {p.symbol for p in self.trading.get_all_positions()}
-        for sym, bar in self.opening_candles(day_open).items():
+        if self.usual_for != day_open.date():
+            self.load_usual_volume(day_open)
+        candles = self.opening_candles(day_open)
+        for sym in self.in_play(candles):
+            bar = candles[sym]
             if sym in held:
                 continue
             plan = plan_from_candle(bar["open"], bar["high"], bar["low"], bar["close"], self.cfg)
@@ -168,6 +210,9 @@ class DayTrader:
         entry_at = ENTRY_AT if self.cfg.opening_minutes == 5 else \
             time(9, 30 + self.cfg.opening_minutes, 10)
         if ny.time() < entry_at:
+            day_open = ny.replace(hour=9, minute=30, second=0, microsecond=0)
+            if self.usual_for != ny.date():
+                self.load_usual_volume(day_open)   # do the slow part before 9:35
             target = ny.replace(hour=entry_at.hour, minute=entry_at.minute, second=entry_at.second, microsecond=0)
             return max((target - ny).total_seconds(), 1)
         if self.entered_on != ny.date():
