@@ -115,7 +115,7 @@ def download_closes(sleeve: Sleeve) -> pd.DataFrame:
 
     wanted = list(dict.fromkeys(sleeve.symbols + [sleeve.benchmark]))
     yahoo = [sleeve.yahoo_symbols.get(s, s) for s in wanted]
-    data = yf.download(yahoo, start=sleeve.backtest_start, auto_adjust=True, progress=False)
+    data = yf.download(yahoo, start=sleeve.backtest_start, auto_adjust=True, progress=False, threads=False)
     closes = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]]
     closes = closes.reindex(columns=yahoo)
     closes.columns = wanted
