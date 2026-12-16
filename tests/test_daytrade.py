@@ -78,3 +78,15 @@ def test_live_sizing_and_entry_plan():
     plan = entry_plan(df, cfg)
     assert plan and plan["pattern"] == "engulfing"
     assert plan["stop"] == 100.89 and plan["target"] == round(101.4 + 2 * (101.4 - 100.89), 2)
+
+
+def test_orb_long_and_short_days():
+    from bot.orb import ORBConfig, backtest_symbol as orb_bt
+    cfg = ORBConfig(reward_risk=2.0, slippage_bps=0)
+    up = _bars([[100, 101, 99.5, 100.8, 1], [100.8, 102, 100.7, 101.9, 1], [101.9, 104, 101.8, 103.5, 1]])
+    t = orb_bt(up, "X", cfg)[0]
+    assert t.pattern == "orb-long" and t.stop == 99.49 and t.reason == "target"
+    down = _bars([[100, 100.5, 99, 99.2, 1], [99.2, 99.3, 98, 98.1, 1], [98.1, 98.2, 97.9, 98.0, 1]],
+                 start="2026-12-15 09:30")
+    t = orb_bt(down, "X", cfg)[0]
+    assert t.pattern == "orb-short" and t.stop == 100.51 and t.reason == "close" and t.ret > 0
