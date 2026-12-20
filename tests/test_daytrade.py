@@ -131,3 +131,25 @@ def test_daily_goal_stops_when_up_25():
     uncapped = simulate_days(bars, GoalConfig(goal=0), cfg)
     assert (capped["ended"] == "goal").all() and (capped["pnl"] >= 25).all()
     assert (uncapped["pnl"] < capped["pnl"]).all()   # without the goal it gave the gain back
+
+
+def test_goal_in_dollars_or_percent():
+    from bot.orb import ORBConfig
+    assert ORBConfig().goal_dollars(15_000) == 100
+    assert ORBConfig(daily_goal_pct=0.5).goal_dollars(15_000) == 75
+    assert ORBConfig(daily_max_loss_pct=1).max_loss_dollars(100) == 1
+
+
+def test_live_day_pnl_counts_fills_and_open_positions():
+    from types import SimpleNamespace as NS
+    from datetime import datetime, timezone
+    from bot.daylive import DayTrader
+    from bot.orb import ORBConfig
+    bot = object.__new__(DayTrader)
+    bot.cfg = ORBConfig()
+    leg = NS(filled_qty="10", filled_avg_price="103", side="sell", legs=None)      # target hit: +$30
+    entry = NS(filled_qty="10", filled_avg_price="100", side="buy", legs=[leg])
+    short = NS(filled_qty="5", filled_avg_price="50", side="sell", legs=None)     # still open short
+    bot.trading = NS(get_orders=lambda req: [entry, short],
+                     get_all_positions=lambda: [NS(symbol="AMD", market_value="-245")])  # worth $49 now
+    assert bot.day_pnl(datetime(2026, 12, 21, 15, tzinfo=timezone.utc)) == 30 + 250 - 245

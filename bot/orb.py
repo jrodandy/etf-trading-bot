@@ -50,9 +50,23 @@ class ORBConfig:
     # candle had the most volume compared with their usual opening volume.
     # 0 = trade every stock in `symbols` every day. Backtests found the top 5
     # worked best (see orb_backtest.py).
-    in_play_top: int = 5
+    in_play_top: int = 4
     rvol_lookback: int = 14         # days used for "usual" opening volume
     min_rvol: float = 1.0           # opening volume must be at least this times usual
+    # Daily goal: once the day's profit reaches the goal, or the loss reaches
+    # the limit, close everything and stop until tomorrow. Set in dollars, or
+    # as a percent of the day trader's money (a percent > 0 wins over dollars).
+    # 0 turns that side off. Backtest best: +$100 / -$100 on $15,000 (~0.67%).
+    daily_goal_usd: float = 100.0
+    daily_goal_pct: float = 0.0
+    daily_max_loss_usd: float = 100.0
+    daily_max_loss_pct: float = 0.0
+
+    def goal_dollars(self, money: float) -> float:
+        return money * self.daily_goal_pct / 100 if self.daily_goal_pct > 0 else self.daily_goal_usd
+
+    def max_loss_dollars(self, money: float) -> float:
+        return money * self.daily_max_loss_pct / 100 if self.daily_max_loss_pct > 0 else self.daily_max_loss_usd
 
 
 

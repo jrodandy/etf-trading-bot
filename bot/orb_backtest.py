@@ -40,11 +40,11 @@ def daily_goal_section(bars, train, test, cut, universe):
 
     cfg = replace(ORB, symbols=universe)
     goals = {
-        "No goal (current live rule, max 4 stocks)": GoalConfig(goal=0),
+        "No goal (max 4 stocks)": GoalConfig(goal=0),
         "Stop at +$25": GoalConfig(goal=25),
         "Stop at +$25, or at -$50": GoalConfig(goal=25, max_loss=50),
         "Stop at +$50, or at -$75": GoalConfig(goal=50, max_loss=75),
-        "Stop at +$100, or at -$100": GoalConfig(goal=100, max_loss=100),
+        "Live: stop at +$100, or at -$100": GoalConfig(goal=100, max_loss=100),
     }
     hdr = ["| Version | Total $ | Avg $ per day | Days goal hit | Green days | Worst day | Best day | Worst drop $ |",
            "|---|---|---|---|---|---|---|---|"]

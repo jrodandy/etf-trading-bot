@@ -12,7 +12,10 @@ Each trading day (rules in orb.py):
 3. Every order is a BRACKET order: Alpaca itself holds the stop-loss (other
    end of the opening candle) and the profit target, so they work even if
    this program hiccups.
-4. At 3:55 p.m. it cancels leftover orders and closes everything, so nothing
+4. Every minute it adds up the day's profit/loss. Once it reaches the daily
+   goal or the daily loss limit (orb.py), it closes everything and stops
+   until tomorrow.
+5. At 3:55 p.m. it cancels leftover orders and closes everything, so nothing
    is held overnight.
 
 It only touches its own stocks and sizes trades from its own slice of the
@@ -79,6 +82,8 @@ class DayTrader:
         self.data = StockHistoricalDataClient(api_key, secret_key)
         self.entered_on = None
         self.flattened_on = None
+        self.done_for_day = None
+        self.money_today = None
         self.usual_volume: dict[str, float] = {}
         self.usual_for = None
 
@@ -140,6 +145,7 @@ class DayTrader:
         ny = now.astimezone(NY)
         day_open = ny.replace(hour=9, minute=30, second=0, microsecond=0)
         money = float(self.trading.get_account().equity) * self.cfg.budget
+        self.money_today = money
         held = {p.symbol for p in self.trading.get_all_positions()}
         if self.usual_for != day_open.date():
             self.load_usual_volume(day_open)
@@ -175,6 +181,40 @@ class DayTrader:
             except Exception as exc:
                 log.warning("Order for %s failed: %s", sym, exc)
         self.entered_on = ny.date()
+
+    def day_pnl(self, now: datetime) -> float:
+        """Today's profit/loss on this bot's stocks: cash from today's fills + value still held."""
+        from alpaca.trading.enums import QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        midnight = now.astimezone(NY).replace(hour=0, minute=0, second=0, microsecond=0)
+        orders = self.trading.get_orders(GetOrdersRequest(
+            status=QueryOrderStatus.ALL, after=midnight, symbols=self.cfg.symbols, nested=True, limit=500))
+        cash = 0.0
+
+        def walk(o):
+            nonlocal cash
+            qty = float(o.filled_qty or 0)
+            if qty and o.filled_avg_price:
+                side = str(o.side.value if hasattr(o.side, "value") else o.side)
+                cash += (1 if side == "sell" else -1) * qty * float(o.filled_avg_price)
+            for leg in (o.legs or []):
+                walk(leg)
+
+        for o in orders:
+            walk(o)
+        held = sum(float(p.market_value) for p in self.trading.get_all_positions() if p.symbol in self.cfg.symbols)
+        return cash + held
+
+    def check_goal(self, now: datetime) -> None:
+        money = self.money_today or float(self.trading.get_account().equity) * self.cfg.budget
+        goal, limit = self.cfg.goal_dollars(money), self.cfg.max_loss_dollars(money)
+        pnl = self.day_pnl(now)
+        hit = ("goal" if goal and pnl >= goal else "loss limit" if limit and pnl <= -limit else None)
+        if hit:
+            log.info("Day P&L %+.2f hit the daily %s; closing everything until tomorrow.", pnl, hit)
+            self.flatten(now)
+            self.done_for_day = now.astimezone(NY).date()
 
     def flatten(self, now: datetime) -> None:
         from alpaca.trading.enums import QueryOrderStatus
@@ -223,6 +263,8 @@ class DayTrader:
                 self.entered_on = ny.date()
             else:
                 self.enter(now)
+        elif self.done_for_day != ny.date():
+            self.check_goal(now)
         return 60
 
 

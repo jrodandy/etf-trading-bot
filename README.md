@@ -65,12 +65,18 @@ well-studied day-trading approach. It watches 25 fast-moving, heavily traded
 US stocks (see `ACTIVE_UNIVERSE` in `bot/orb.py`). Each trading day:
 
 * At 9:35 a.m. New York time it reads every stock's **opening 5-minute
-  candle** and picks the **5 stocks in play**: the ones trading the most
+  candle** and picks up to **4 stocks in play**: the ones trading the most
   volume compared with their usual opening volume. That's where the action is.
 * For each of those: green candle → **buy**. Red candle → **sell short**.
 * The stop-loss sits at the other end of the opening candle. The profit
   target is 10× that distance, so most winners ride until the close. Alpaca
   holds both as a bracket order.
+* **Daily goal:** once the day's profit reaches **+$100** or the loss reaches
+  **−$100**, it closes everything and stops until tomorrow. Change
+  `daily_goal_usd` / `daily_max_loss_usd` in `bot/orb.py`, or use
+  `daily_goal_pct` / `daily_max_loss_pct` for a percent of its money.
+  (Backtests: a +$25 goal hit 68% of days but lost money overall, because it
+  cut off the big winning days. +$100/−$100 did best on unseen data.)
 * Everything still open is closed at 3:55 p.m. Never held overnight.
 * Each trade risks about 1% of the day trader's money.
 
