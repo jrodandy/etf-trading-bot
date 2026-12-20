@@ -115,3 +115,19 @@ def test_live_in_play_picks_top_relative_volume():
     bot.usual_volume = {"A": 100, "B": 100, "C": 100, "D": 100}
     candles = {s: pd.Series({"volume": v}) for s, v in {"A": 300, "B": 50, "C": 500, "D": 150}.items()}
     assert bot.in_play(candles) == ["C", "A"]
+
+
+def test_daily_goal_stops_when_up_25():
+    from bot.daily_goal import GoalConfig, simulate_days
+    from bot.orb import ORBConfig
+    cfg = ORBConfig(rvol_lookback=5, in_play_top=4, slippage_bps=0, min_rvol=0.0)
+    frames = []
+    for d in range(7):
+        rows = [[100, 101, 99.5, 100.8, 100], [100.8, 101.0, 100.7, 100.9, 1],
+                [100.9, 103, 100.8, 102.5, 1], [102.5, 102.6, 99.0, 99.2, 1]]
+        frames.append(_bars(rows, start=f"2026-12-{7 + d:02d} 09:30"))
+    bars = {"X": pd.concat(frames)}
+    capped = simulate_days(bars, GoalConfig(goal=25), cfg)
+    uncapped = simulate_days(bars, GoalConfig(goal=0), cfg)
+    assert (capped["ended"] == "goal").all() and (capped["pnl"] >= 25).all()
+    assert (uncapped["pnl"] < capped["pnl"]).all()   # without the goal it gave the gain back

@@ -35,6 +35,36 @@ def row(name, r):
             f"{r['win']*100:.0f}% | {r['avg_r']:+.2f}R |")
 
 
+def daily_goal_section(bars, train, test, cut, universe):
+    from bot.daily_goal import GoalConfig, simulate_days, summary
+
+    cfg = replace(ORB, symbols=universe)
+    goals = {
+        "No goal (current live rule, max 4 stocks)": GoalConfig(goal=0),
+        "Stop at +$25": GoalConfig(goal=25),
+        "Stop at +$25, or at -$50": GoalConfig(goal=25, max_loss=50),
+        "Stop at +$50, or at -$75": GoalConfig(goal=50, max_loss=75),
+        "Stop at +$100, or at -$100": GoalConfig(goal=100, max_loss=100),
+    }
+    hdr = ["| Version | Total $ | Avg $ per day | Days goal hit | Green days | Worst day | Best day | Worst drop $ |",
+           "|---|---|---|---|---|---|---|---|"]
+
+    def table(data):
+        out = []
+        for name, g in goals.items():
+            s = summary(simulate_days(data, g, cfg), g.money)
+            out.append(f"| {name} | {s['total']:+,.0f} | {s['per_day']:+.2f} | {s['goal_days']*100:.0f}% | "
+                       f"{s['green_days']*100:.0f}% | {s['worst_day']:+,.0f} | {s['best_day']:+,.0f} | {s['max_dd']:+,.0f} |")
+        return out
+
+    bars = {s: b for s, b in bars.items() if s in universe}
+    train = {s: b for s, b in train.items() if s in universe}
+    test = {s: b for s, b in test.items() if s in universe}
+    return ["", "# Daily profit goal (on $15,000 of day-trading money, up to 4 stocks in play)", "",
+            "## Whole period", "", *hdr, *table(bars),
+            "", f"## Unseen test period ({cut.date()} to end)", "", *hdr, *table(test)]
+
+
 def main(argv):
     days = int(argv[0]) if argv else 730
     bars = fetch_intraday(ACTIVE_UNIVERSE, days, 5)
@@ -65,6 +95,7 @@ def main(argv):
     lines += [row(name, evaluate(train, cfg)) for name, cfg in versions.items()]
     lines += ["", f"## The honest check: unseen test period ({cut.date()} to end)", "", *hdr]
     lines += [row(name, evaluate(test, cfg)) for name, cfg in versions.items()]
+    lines += daily_goal_section(bars, train, test, cut, universe)
     lines += ["", "_Past results do not predict future results._"]
     text = "\n".join(lines)
     print(text)
