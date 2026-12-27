@@ -28,6 +28,11 @@ from bot.trader import fetch_closes, position_key
 TORONTO = ZoneInfo("America/Toronto")
 
 
+# Links shown in the bar at the top of the page.
+ALPACA_URL = "https://app.alpaca.markets/paper/dashboard/overview"
+DASHBOARD_URL = "https://github.com/jrodandy/etf-trading-bot/tree/dashboard"
+
+
 def pct(x: float) -> str:
     return f"{'+' if x >= 0 else ''}{x * 100:.2f}%"
 
@@ -89,6 +94,11 @@ def build(trading, api_key: str, secret_key: str, now: datetime) -> str:
 
     lines = [
         "# Trading bots: live dashboard",
+        "",
+        f"**[📊 Dashboard]({DASHBOARD_URL})** &nbsp;|&nbsp; "
+        f"**[🦙 Open my Alpaca paper account ↗]({ALPACA_URL})**",
+        "",
+        "---",
         "",
         f"_Updated {now.astimezone(TORONTO):%a %b %d, %Y at %I:%M %p} Toronto time. "
         "Refreshes every 2 hours and after each bot run. Paper account (fake money)._",
